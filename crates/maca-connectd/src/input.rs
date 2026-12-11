@@ -16,6 +16,8 @@ use x11rb::{
 #[derive(Debug, Clone)]
 pub enum InputCommand {
     Move { dx: i16, dy: i16 },
+    MoveAbsNorm { nx: u16, ny: u16 },
+    ClickAbsNorm { btn: u8, nx: u16, ny: u16 },
     Click(u8),
     ButtonDown(u8),
     ButtonUp(u8),
@@ -38,6 +40,14 @@ pub fn map_button_code(name: &str) -> Option<u8> {
         "scroll_right" => Some(7),
         _ => None,
     }
+}
+
+pub fn norm_to_pixel(norm: u16, max_px: u16) -> i16 {
+    if max_px <= 1 {
+        return 0;
+    }
+    let val = ((norm as u64) * ((max_px - 1) as u64) + 32767) / 65535;
+    val.min((max_px - 1) as u64) as i16
 }
 
 pub fn map_key_name(name: &str) -> Option<&'static str> {
@@ -90,11 +100,7 @@ pub fn query_screen_size() -> (u16, u16) {
 }
 
 pub fn type_text(text: &str) -> bool {
-    let cleaned: String = text
-        .chars()
-        .filter(|&c| c != '\0')
-        .take(2000)
-        .collect();
+    let cleaned: String = text.chars().filter(|&c| c != '\0').take(2000).collect();
     if cleaned.is_empty() {
         return false;
     }
@@ -152,17 +158,21 @@ impl InputEngine {
     pub fn spawn() -> Self {
         let (tx, rx) = mpsc::channel::<InputCommand>();
         thread::spawn(move || {
-            let mut conn: Option<RustConnection> = None;
+            let mut conn: Option<(RustConnection, u32, u16, u16)> = None;
 
             while let Ok(first) = rx.recv() {
                 let mut pending_dx: i32 = 0;
                 let mut pending_dy: i32 = 0;
+                let mut pending_abs: Option<(u16, u16)> = None;
                 let mut actions: Vec<InputCommand> = Vec::new();
 
                 let mut push_cmd = |cmd: InputCommand| match cmd {
                     InputCommand::Move { dx, dy } => {
                         pending_dx += dx as i32;
                         pending_dy += dy as i32;
+                    }
+                    InputCommand::MoveAbsNorm { nx, ny } => {
+                        pending_abs = Some((nx, ny));
                     }
                     other => actions.push(other),
                 };
@@ -174,31 +184,32 @@ impl InputEngine {
 
                 if conn.is_none() {
                     let disp = env::var("DISPLAY").unwrap_or_else(|_| ":0".to_string());
-                    if let Ok((c, _)) = RustConnection::connect(Some(&disp)) {
-                        conn = Some(c);
+                    if let Ok((c, screen_num)) = RustConnection::connect(Some(&disp)) {
+                        let info = c.setup().roots.get(screen_num)
+                            .map(|scr| (scr.root, scr.width_in_pixels, scr.height_in_pixels));
+                        if let Some((root, w, h)) = info {
+                            conn = Some((c, root, w, h));
+                        }
                     }
                 }
 
-                let Some(c) = conn.as_ref() else {
+                let Some((c, root, scr_w, scr_h)) = conn.as_ref() else {
                     continue;
                 };
 
                 let mut failed = false;
-                if pending_dx != 0 || pending_dy != 0 {
-                    let dx = pending_dx.clamp(-500, 500) as i16;
-                    let dy = pending_dy.clamp(-500, 500) as i16;
-                    if xtest::fake_input(
-                        c,
-                        MOTION_NOTIFY_EVENT,
-                        1,
-                        x11rb::CURRENT_TIME,
-                        x11rb::NONE,
-                        dx,
-                        dy,
-                        0,
-                    )
-                    .is_err()
-                    {
+                if let Some((nx, ny)) = pending_abs {
+                    let px = norm_to_pixel(nx, *scr_w);
+                    let py = norm_to_pixel(ny, *scr_h);
+                    if xtest::fake_input(c, MOTION_NOTIFY_EVENT, 0, x11rb::CURRENT_TIME, *root, px, py, 0).is_err() {
+                        failed = true;
+                    }
+                }
+
+                if !failed && (pending_dx != 0 || pending_dy != 0) {
+                    let dx = pending_dx.clamp(-800, 800) as i16;
+                    let dy = pending_dy.clamp(-800, 800) as i16;
+                    if xtest::fake_input(c, MOTION_NOTIFY_EVENT, 1, x11rb::CURRENT_TIME, x11rb::NONE, dx, dy, 0).is_err() {
                         failed = true;
                     }
                 }
@@ -208,6 +219,16 @@ impl InputEngine {
                         break;
                     }
                     match cmd {
+                        InputCommand::ClickAbsNorm { btn, nx, ny } => {
+                            let px = norm_to_pixel(nx, *scr_w);
+                            let py = norm_to_pixel(ny, *scr_h);
+                            if xtest::fake_input(c, MOTION_NOTIFY_EVENT, 0, x11rb::CURRENT_TIME, *root, px, py, 0).is_err()
+                                || xtest::fake_input(c, BUTTON_PRESS_EVENT, btn, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0).is_err()
+                                || xtest::fake_input(c, BUTTON_RELEASE_EVENT, btn, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0).is_err()
+                            {
+                                failed = true;
+                            }
+                        }
                         InputCommand::Click(btn) => {
                             if xtest::fake_input(c, BUTTON_PRESS_EVENT, btn, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0).is_err()
                                 || xtest::fake_input(c, BUTTON_RELEASE_EVENT, btn, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0).is_err()
@@ -247,7 +268,7 @@ impl InputEngine {
                                 }
                             }
                         }
-                        InputCommand::Move { .. } => {}
+                        InputCommand::Move { .. } | InputCommand::MoveAbsNorm { .. } => {}
                     }
                 }
 
@@ -263,10 +284,20 @@ impl InputEngine {
     }
 
     pub fn move_rel(&self, dx: i32, dy: i32) {
-        let cdx = dx.clamp(-450, 450) as i16;
-        let cdy = dy.clamp(-450, 450) as i16;
+        let cdx = dx.clamp(-800, 800) as i16;
+        let cdy = dy.clamp(-800, 800) as i16;
         if cdx != 0 || cdy != 0 {
             let _ = self.tx.send(InputCommand::Move { dx: cdx, dy: cdy });
+        }
+    }
+
+    pub fn move_abs_norm(&self, nx: u16, ny: u16) {
+        let _ = self.tx.send(InputCommand::MoveAbsNorm { nx, ny });
+    }
+
+    pub fn click_abs_norm(&self, btn: u8, nx: u16, ny: u16) {
+        if (1..=3).contains(&btn) {
+            let _ = self.tx.send(InputCommand::ClickAbsNorm { btn, nx, ny });
         }
     }
 
@@ -318,11 +349,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maps_mouse_and_keys() {
+    fn maps_mouse_keys_and_norm_coords() {
         assert_eq!(map_button_code("left"), Some(1));
         assert_eq!(map_button_code("right"), Some(3));
         assert_eq!(map_key_name("enter"), Some("Return"));
         assert_eq!(map_key_name("copy"), Some("ctrl+c"));
         assert_eq!(map_key_name("rm -rf"), None);
+        assert_eq!(norm_to_pixel(0, 1920), 0);
+        assert_eq!(norm_to_pixel(65535, 1920), 1919);
+        assert_eq!(norm_to_pixel(32768, 1080), 540);
     }
 }

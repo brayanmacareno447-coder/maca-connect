@@ -3,8 +3,8 @@ pub const PWA_MANIFEST: &str = r##"{
   "short_name": "Maca Connect",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#080c18",
-  "theme_color": "#080c18",
+  "background_color": "#060913",
+  "theme_color": "#060913",
   "icons": [
     {
       "src": "/icon.svg",
@@ -19,12 +19,12 @@ pub const APP_ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewB
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#7dcfff"/>
-      <stop offset="55%" stop-color="#7aa2f7"/>
+      <stop offset="52%" stop-color="#7aa2f7"/>
       <stop offset="100%" stop-color="#bb9af7"/>
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="28" fill="#080c18"/>
-  <rect x="6" y="6" width="116" height="116" rx="24" fill="none" stroke="url(#g)" stroke-width="4" opacity="0.55"/>
+  <rect width="128" height="128" rx="30" fill="#060913"/>
+  <rect x="6" y="6" width="116" height="116" rx="25" fill="none" stroke="url(#g)" stroke-width="4" opacity="0.6"/>
   <path d="M28 92V36h14l22 30 22-30h14v56H86V58L64 87 42 58v34H28z" fill="url(#g)"/>
 </svg>"##;
 
@@ -33,19 +33,21 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#080c18">
+<meta name="theme-color" content="#060913">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <title>Maca Connect</title>
 <style>
   :root {
-    --bg: #080c18;
-    --surface: rgba(17, 24, 44, 0.84);
-    --surface-2: rgba(27, 38, 68, 0.65);
-    --border: rgba(125, 207, 255, 0.14);
-    --text: #eef3ff;
-    --muted: #8f9dc4;
+    --bg: #060913;
+    --surface: rgba(15, 21, 40, 0.78);
+    --surface-solid: #10172b;
+    --surface-2: rgba(25, 35, 64, 0.62);
+    --border: rgba(135, 196, 255, 0.14);
+    --border-hi: rgba(125, 207, 255, 0.34);
+    --text: #f1f5ff;
+    --muted: #8c9bc2;
     --accent: #7aa2f7;
     --accent2: #bb9af7;
     --cyan: #7dcfff;
@@ -57,87 +59,157 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
   html, body { height: 100%; }
   body {
     margin: 0;
-    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
     background:
-      radial-gradient(640px circle at 92% -10%, rgba(122, 162, 247, 0.24), transparent 58%),
-      radial-gradient(540px circle at -10% 42%, rgba(187, 154, 247, 0.17), transparent 58%),
+      radial-gradient(680px circle at 95% -12%, rgba(122, 162, 247, 0.25), transparent 58%),
+      radial-gradient(560px circle at -12% 38%, rgba(187, 154, 247, 0.19), transparent 56%),
+      radial-gradient(460px circle at 50% 105%, rgba(125, 207, 255, 0.10), transparent 55%),
       var(--bg);
+    background-attachment: fixed;
     color: var(--text);
-    padding: 12px 13px 94px 13px;
+    padding: 12px 13px 96px 13px;
     overscroll-behavior: none;
   }
-  .wrap { max-width: 540px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+  .wrap { max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+
   .header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 11px 14px; background: var(--surface); border: 1px solid var(--border);
-    border-radius: 18px; backdrop-filter: blur(18px);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+    border-radius: 20px; backdrop-filter: blur(22px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255,255,255,0.06);
   }
-  .brand-row { display: flex; align-items: center; gap: 10px; }
-  .brand-row img { width: 34px; height: 34px; border-radius: 10px; }
-  .brand { font-weight: 700; font-size: 16px; }
-  .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .brand-row { display: flex; align-items: center; gap: 11px; }
+  .brand-row img { width: 34px; height: 34px; border-radius: 11px; box-shadow: 0 4px 12px rgba(122,162,247,0.28); }
+  .brand { font-weight: 700; font-size: 16px; letter-spacing: -0.2px; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 1px; }
   .pill {
-    font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; padding: 5px 11px; border-radius: 999px;
     background: rgba(158, 206, 106, 0.14); color: var(--ok); border: 1px solid rgba(158, 206, 106, 0.34);
     display: flex; align-items: center; gap: 6px;
   }
   .pill.off { background: rgba(224, 175, 104, 0.14); color: var(--warn); border-color: rgba(224, 175, 104, 0.34); }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 9px currentColor; }
 
   .card {
-    background: var(--surface); border: 1px solid var(--border); border-radius: 20px;
-    padding: 15px; display: flex; flex-direction: column; gap: 11px;
-    backdrop-filter: blur(16px); box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+    background: var(--surface); border: 1px solid var(--border); border-radius: 22px;
+    padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    backdrop-filter: blur(20px);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255,255,255,0.05);
   }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .card h2 { margin: 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+  .card h2 { margin: 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.05px; color: var(--muted); }
   .badge {
-    font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px;
-    background: rgba(125, 207, 255, 0.12); color: var(--cyan); border: 1px solid rgba(125, 207, 255, 0.22);
+    font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+    background: rgba(125, 207, 255, 0.12); color: var(--cyan); border: 1px solid rgba(125, 207, 255, 0.24);
   }
 
-  /* Telemetría en vivo */
+  /* Telemetría */
   .stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
   .stat-box {
-    background: var(--surface-2); border: 1px solid rgba(255,255,255,0.07);
-    border-radius: 14px; padding: 10px 8px; text-align: center;
+    background: linear-gradient(180deg, rgba(31, 43, 76, 0.65), rgba(18, 25, 48, 0.65));
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 15px; padding: 10px 6px; text-align: center;
   }
-  .stat-val { font-size: 15px; font-weight: 800; color: var(--text); }
-  .stat-lbl { font-size: 10px; color: var(--muted); margin-top: 3px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .stat-val { font-size: 15px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+  .stat-lbl { font-size: 9.5px; color: var(--muted); margin-top: 3px; text-transform: uppercase; letter-spacing: 0.6px; }
 
   .quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
   .qbtn {
-    padding: 11px 6px; border-radius: 15px; border: 1px solid rgba(255,255,255,0.08);
+    padding: 12px 6px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.08);
     background: var(--surface-2); color: var(--text); display: flex; flex-direction: column;
-    align-items: center; gap: 5px; font-size: 11px; font-weight: 600; cursor: pointer; min-width: 0;
+    align-items: center; gap: 6px; font-size: 11px; font-weight: 600; cursor: pointer; min-width: 0;
   }
-  .qbtn .qi { font-size: 18px; line-height: 1; }
-  .qbtn:active { transform: scale(0.95); background: rgba(122, 162, 247, 0.22); }
+  .qbtn svg { width: 20px; height: 20px; stroke: var(--cyan); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .qbtn:active { transform: scale(0.95); background: rgba(122, 162, 247, 0.24); }
 
   textarea, input[type="text"], input[type="url"] {
-    width: 100%; background: rgba(8, 12, 24, 0.88); color: var(--text);
+    width: 100%; background: rgba(6, 10, 21, 0.90); color: var(--text);
     border: 1px solid rgba(255,255,255,0.10); border-radius: 14px; padding: 11px 13px;
     font-size: 15px; outline: none; font-family: inherit;
   }
-  textarea:focus, input:focus { border-color: rgba(125, 207, 255, 0.55); }
+  textarea:focus, input:focus { border-color: var(--border-hi); box-shadow: 0 0 0 3px rgba(122, 162, 247, 0.14); }
   textarea { min-height: 82px; resize: vertical; }
 
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   button, .file-label {
-    flex: 1; min-width: 88px; padding: 11px 13px; border-radius: 14px;
+    flex: 1; min-width: 84px; padding: 11px 13px; border-radius: 14px;
     border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.06);
     color: var(--text); font-weight: 600; font-size: 13px; cursor: pointer;
-    text-align: center; transition: transform 0.08s ease, background 0.12s ease;
+    text-align: center; transition: transform 0.08s ease, background 0.14s ease, border-color 0.14s ease;
   }
-  button:active, .file-label:active { transform: scale(0.97); }
+  button:active, .file-label:active { transform: scale(0.96); }
   .primary {
-    background: linear-gradient(135deg, var(--cyan), var(--accent) 48%, var(--accent2));
-    color: #080d1b; border: none; font-weight: 700;
-    box-shadow: 0 6px 18px rgba(122, 162, 247, 0.24);
+    background: linear-gradient(135deg, var(--cyan), var(--accent) 46%, var(--accent2));
+    color: #060913; border: none; font-weight: 700;
+    box-shadow: 0 8px 20px rgba(122, 162, 247, 0.28);
   }
   .danger-btn {
-    background: rgba(247, 118, 142, 0.14); border-color: rgba(247, 118, 142, 0.34); color: #ff9cb0;
+    background: rgba(247, 118, 142, 0.14); border-color: rgba(247, 118, 142, 0.34); color: #ff9eb2;
+  }
+  .seg {
+    display: flex; background: rgba(7, 11, 22, 0.85); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 13px; padding: 3px; gap: 3px;
+  }
+  .seg button {
+    flex: 1; min-width: 0; padding: 7px 8px; border-radius: 10px; border: none;
+    background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 700;
+  }
+  .seg button.active {
+    background: linear-gradient(135deg, rgba(125,207,255,0.22), rgba(187,154,247,0.24));
+    color: #f3f7ff; box-shadow: inset 0 0 0 1px rgba(125,207,255,0.32);
+  }
+
+  /* Pantalla Remota en Vivo */
+  .screen-shell {
+    position: relative; width: 100%; border-radius: 18px; overflow: hidden;
+    background: #03050b; border: 1px solid var(--border-hi);
+    min-height: 215px; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  }
+  .screen-shell.is-fs {
+    position: fixed; inset: 0; z-index: 95; border-radius: 0; border: none;
+    width: 100vw; height: 100vh; background: #000;
+  }
+  #remote-canvas {
+    display: block; max-width: 100%; max-height: 62vh; width: 100%; height: auto;
+    touch-action: none; user-select: none;
+  }
+  .screen-shell.is-fs #remote-canvas {
+    max-width: 100vw; max-height: 100vh; width: auto; height: auto;
+  }
+  .screen-placeholder {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 10px; padding: 20px; text-align: center;
+    background: radial-gradient(circle at center, rgba(122,162,247,0.14), rgba(4,7,16,0.92));
+  }
+  .screen-hud {
+    position: absolute; top: 10px; left: 10px; right: 10px; z-index: 5;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    pointer-events: none;
+  }
+  .hud-pill {
+    pointer-events: auto; font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 999px;
+    background: rgba(8, 12, 24, 0.78); backdrop-filter: blur(12px);
+    border: 1px solid rgba(125,207,255,0.25); color: var(--text);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .hud-actions { display: flex; gap: 6px; pointer-events: auto; }
+  .hud-btn {
+    flex: 0; min-width: 0; padding: 6px 10px; border-radius: 999px; font-size: 11.5px;
+    background: rgba(8, 12, 24, 0.80); backdrop-filter: blur(12px);
+    border: 1px solid rgba(255,255,255,0.16); color: var(--text);
+  }
+  .touch-ring {
+    position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%;
+    border: 2px solid var(--cyan); background: rgba(125,207,255,0.25);
+    pointer-events: none; z-index: 8; transform: scale(0.35); opacity: 0.95;
+    transition: transform 0.24s ease-out, opacity 0.24s ease-out;
+  }
+  .fs-kb-bar {
+    position: absolute; bottom: 12px; left: 12px; right: 12px; z-index: 12;
+    background: rgba(10, 15, 30, 0.92); backdrop-filter: blur(16px);
+    border: 1px solid var(--border-hi); border-radius: 16px; padding: 10px;
+    display: flex; flex-direction: column; gap: 8px;
   }
 
   .clip-hist { display: flex; flex-direction: column; gap: 6px; }
@@ -146,9 +218,8 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
     border: 1px solid rgba(255,255,255,0.07); color: #cfd9f7; cursor: pointer;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .clip-item:active { background: rgba(122, 162, 247, 0.18); }
 
-  /* Reproductor con carátula difuminada */
+  /* Reproductor */
   .media-stage {
     position: relative; border-radius: 18px; overflow: hidden; padding: 18px 16px;
     background: linear-gradient(135deg, rgba(122, 162, 247, 0.18), rgba(187, 154, 247, 0.15));
@@ -161,8 +232,7 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
   .media-inner { position: relative; z-index: 2; display: flex; align-items: center; gap: 14px; }
   .media-cover {
     width: 72px; height: 72px; border-radius: 14px; object-fit: cover; flex-shrink: 0;
-    background: rgba(8, 12, 24, 0.65); border: 1px solid rgba(255,255,255,0.14);
-    display: none;
+    background: rgba(8, 12, 24, 0.65); border: 1px solid rgba(255,255,255,0.14); display: none;
   }
   .media-fallback {
     width: 72px; height: 72px; border-radius: 14px; flex-shrink: 0;
@@ -175,7 +245,7 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
 
   .slider-row { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
   .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); height: 6px; }
-  .slider-val { min-width: 38px; text-align: right; color: var(--text); font-weight: 700; }
+  .slider-val { min-width: 40px; text-align: right; color: var(--text); font-weight: 700; }
 
   .progress-wrap { width: 100%; height: 8px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; display: none; }
   .progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--cyan), var(--accent2)); transition: width 0.08s linear; }
@@ -196,26 +266,22 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
     flex: 0; min-width: 32px; padding: 7px 9px; border-radius: 10px; font-size: 12px;
     background: rgba(247, 118, 142, 0.14); color: #ff9cb0; border-color: rgba(247, 118, 142, 0.28);
   }
+  .shot-img { width: 100%; border-radius: 14px; border: 1px solid rgba(125,207,255,0.24); display: none; margin-top: 4px; }
 
-  .shot-img {
-    width: 100%; border-radius: 14px; border: 1px solid rgba(125, 207, 255, 0.24);
-    display: none; margin-top: 4px;
-  }
-
-  /* Trackpad Pro */
+  /* Trackpad */
   .touchpad {
     position: relative; width: 100%; height: 43vh; min-height: 265px; max-height: 410px;
     border-radius: 20px; overflow: hidden;
     background:
-      radial-gradient(280px circle at 50% 42%, rgba(122, 162, 247, 0.15), transparent 70%),
-      linear-gradient(180deg, rgba(10, 15, 30, 0.97), rgba(14, 21, 40, 0.97));
-    border: 1.5px solid rgba(125, 207, 255, 0.25);
+      radial-gradient(280px circle at 50% 42%, rgba(122, 162, 247, 0.16), transparent 70%),
+      linear-gradient(180deg, rgba(9, 14, 28, 0.97), rgba(14, 21, 40, 0.97));
+    border: 1.5px solid rgba(125, 207, 255, 0.26);
     box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.45);
     user-select: none; touch-action: none;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
   }
   .pad-hints {
-    pointer-events: none; text-align: center; color: rgba(143, 157, 196, 0.52);
+    pointer-events: none; text-align: center; color: rgba(143, 157, 196, 0.54);
     font-size: 11.5px; line-height: 1.75; padding: 0 16px;
   }
   .pad-badge {
@@ -225,33 +291,24 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
     opacity: 0; transition: opacity 0.16s ease;
   }
   .pad-badge.show { opacity: 1; }
-  .pad-ripple {
-    position: absolute; width: 42px; height: 42px; margin: -21px 0 0 -21px;
-    border-radius: 50%; pointer-events: none;
-    border: 2px solid var(--cyan); background: rgba(125, 207, 255, 0.22);
-    transform: scale(0.3); opacity: 0.9; transition: transform 0.24s ease-out, opacity 0.24s ease-out;
-  }
   .pad-clicks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .pad-btn { padding: 13px 10px; border-radius: 14px; font-size: 13px; background: var(--surface-2); }
   .chk { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--text); font-size: 12px; }
 
-  /* Teclado remoto */
   .key-bar { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
   .key-chip {
-    flex: 0 0 auto; min-width: 52px; padding: 8px 11px; border-radius: 11px;
+    flex: 0 0 auto; min-width: 50px; padding: 8px 11px; border-radius: 11px;
     font-size: 12px; font-weight: 700; background: var(--surface-2);
   }
 
-  /* Toggle switch */
   .toggle-row {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 10px 12px; border-radius: 14px; background: var(--surface-2);
+    padding: 11px 13px; border-radius: 15px; background: var(--surface-2);
   }
   .power-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
-  /* Modal Presentación y Confirmación */
   .overlay {
-    position: fixed; inset: 0; background: rgba(5, 8, 18, 0.94); backdrop-filter: blur(18px);
+    position: fixed; inset: 0; background: rgba(5, 8, 18, 0.95); backdrop-filter: blur(20px);
     z-index: 80; display: flex; flex-direction: column; justify-content: space-between; padding: 20px 16px;
   }
   .pres-timer { font-size: 46px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; color: var(--cyan); }
@@ -261,33 +318,38 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
 
   .confirm-box {
     position: fixed; inset: 0; background: rgba(5, 8, 18, 0.78); backdrop-filter: blur(10px);
-    z-index: 90; display: flex; align-items: center; justify-content: center; padding: 20px;
+    z-index: 98; display: flex; align-items: center; justify-content: center; padding: 20px;
   }
   .confirm-card {
     width: 100%; max-width: 340px; background: #131b33; border: 1px solid rgba(247, 118, 142, 0.35);
-    border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 14px;
+    border-radius: 22px; padding: 20px; display: flex; flex-direction: column; gap: 14px;
   }
 
+  /* Barra inferior Glass con iconos SVG */
   .tabbar {
-    position: fixed; left: 10px; right: 10px; bottom: 10px; max-width: 540px; margin: 0 auto;
-    background: rgba(12, 18, 35, 0.94); backdrop-filter: blur(20px);
-    border: 1px solid var(--border); border-radius: 20px;
+    position: fixed; left: 10px; right: 10px; bottom: 10px; max-width: 560px; margin: 0 auto;
+    background: rgba(11, 16, 32, 0.92); backdrop-filter: blur(22px);
+    border: 1px solid rgba(135, 196, 255, 0.16); border-radius: 22px;
     display: flex; justify-content: space-around; padding: 5px; z-index: 40;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255,255,255,0.06);
   }
   .tab-btn {
-    flex: 1; background: none; border: none; color: var(--muted); font-size: 10.5px;
+    flex: 1; background: none; border: none; color: var(--muted); font-size: 10px;
     display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 2px;
-    min-width: 0; font-weight: 600; border-radius: 14px;
+    min-width: 0; font-weight: 700; border-radius: 15px;
   }
-  .tab-btn .ico { font-size: 17px; line-height: 1; }
-  .tab-btn.active { color: #e2ecff; background: rgba(122, 162, 247, 0.2); }
+  .tab-btn svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .tab-btn.active {
+    color: #eef4ff;
+    background: linear-gradient(135deg, rgba(125,207,255,0.18), rgba(187,154,247,0.20));
+    box-shadow: inset 0 0 0 1px rgba(125,207,255,0.24);
+  }
 
   .toast {
-    position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%);
-    background: rgba(20, 28, 54, 0.96); border: 1px solid rgba(125, 207, 255, 0.45); color: var(--text);
-    padding: 9px 16px; border-radius: 999px; font-size: 13px; display: none; z-index: 100;
-    white-space: nowrap; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+    position: fixed; bottom: 86px; left: 50%; transform: translateX(-50%);
+    background: rgba(17, 25, 48, 0.96); border: 1px solid rgba(125, 207, 255, 0.45); color: var(--text);
+    padding: 9px 16px; border-radius: 999px; font-size: 13px; display: none; z-index: 110;
+    white-space: nowrap; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
   }
   .hidden { display: none !important; }
   input[type="file"] { display: none; }
@@ -326,10 +388,22 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
           <div class="stat-box"><div class="stat-val" id="st-bat">--%</div><div class="stat-lbl">Batería</div></div>
         </div>
         <div class="quick-grid">
-          <button class="qbtn" onclick="mediaCmd('play-pause')"><span class="qi">⏯</span>Play</button>
-          <button class="qbtn" onclick="takeScreenshot(true)"><span class="qi">📸</span>Captura</button>
-          <button class="qbtn" onclick="ringPc()"><span class="qi">🔔</span>Sonar</button>
-          <button class="qbtn" onclick="askPower('lock', '¿Bloquear la pantalla de tu PC?')"><span class="qi">🔒</span>Bloquear</button>
+          <button class="qbtn" onclick="switchTab('screen')">
+            <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            Ver PC
+          </button>
+          <button class="qbtn" onclick="takeScreenshot(true)">
+            <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            Captura
+          </button>
+          <button class="qbtn" onclick="ringPc()">
+            <svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            Sonar
+          </button>
+          <button class="qbtn" onclick="askPower('lock', '¿Bloquear la pantalla de tu PC?')">
+            <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            Bloquear
+          </button>
         </div>
       </div>
 
@@ -360,14 +434,82 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
       </div>
     </div>
 
-    <!-- TAB 2: TRACKPAD + TECLADO -->
+    <!-- TAB 2: PANTALLA REMOTA EN VIVO -->
+    <div class="tab-pane hidden" id="tab-screen" style="display:flex;flex-direction:column;gap:11px;">
+      <div class="card" style="padding:13px;">
+        <div class="card-head">
+          <h2>Pantalla del PC en vivo</h2>
+          <span class="badge" id="scr-status">En pausa</span>
+        </div>
+
+        <div class="screen-shell" id="screen-shell">
+          <div class="screen-hud">
+            <div class="hud-pill" id="scr-fps">En espera</div>
+            <div class="hud-actions">
+              <button class="hud-btn" onclick="toggleFsKb()">⌨️</button>
+              <button class="hud-btn" onclick="toggleScreenMode()" id="hud-mode-btn">Táctil</button>
+              <button class="hud-btn" onclick="toggleScreenFullscreen()" id="hud-fs-btn">⛶</button>
+            </div>
+          </div>
+
+          <canvas id="remote-canvas" width="1280" height="720"></canvas>
+
+          <div class="screen-placeholder" id="scr-placeholder">
+            <div style="font-size:15px;font-weight:700;">Controla tu escritorio desde aquí</div>
+            <div class="sub">Toca para hacer clic, mantén para clic derecho o usa pantalla completa horizontal.</div>
+            <button class="primary" style="flex:0;padding:11px 22px;" onclick="startScreenStream()">Conectar pantalla en vivo</button>
+          </div>
+
+          <div class="fs-kb-bar hidden" id="fs-kb-bar">
+            <div class="row">
+              <input type="text" id="fs-kb-input" placeholder="Escribir en tu PC..." style="flex:2;">
+              <button class="primary" style="flex:0 0 78px;" onclick="sendFsText()">Enviar</button>
+              <button style="flex:0 0 42px;min-width:0;" onclick="toggleFsKb()">✕</button>
+            </div>
+            <div class="key-bar">
+              <button class="key-chip" onclick="sendKey('enter')">Enter</button>
+              <button class="key-chip" onclick="sendKey('backspace')">⌫</button>
+              <button class="key-chip" onclick="sendKey('escape')">Esc</button>
+              <button class="key-chip" onclick="sendKey('super')">Super</button>
+              <button class="key-chip" onclick="sendKey('alt_tab')">Alt+Tab</button>
+              <button class="key-chip" onclick="sendKey('copy')">Ctrl+C</button>
+              <button class="key-chip" onclick="sendKey('paste')">Ctrl+V</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="row">
+          <button class="primary" id="scr-toggle-btn" onclick="toggleScreenStream()">Conectar</button>
+          <button onclick="toggleScreenFullscreen()">Pantalla completa</button>
+        </div>
+
+        <div>
+          <div class="sub" style="margin-bottom:5px;">Modo de control</div>
+          <div class="seg" id="scr-mode-seg">
+            <button class="active" data-mode="touch" onclick="setScreenMode('touch')">Toque directo</button>
+            <button data-mode="cursor" onclick="setScreenMode('cursor')">Modo cursor</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="sub" style="margin-bottom:5px;">Calidad de transmisión</div>
+          <div class="seg" id="scr-qual-seg">
+            <button data-q="fast" onclick="setScreenQuality('fast')">Fluido (720p)</button>
+            <button class="active" data-q="balanced" onclick="setScreenQuality('balanced')">Equilibrado</button>
+            <button data-q="hd" onclick="setScreenQuality('hd')">Nítido (HD)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: TRACKPAD + TECLADO -->
     <div class="tab-pane hidden" id="tab-mouse" style="display:flex;flex-direction:column;gap:10px;">
       <div class="card" style="padding:13px;">
         <div class="card-head">
-          <h2>Trackpad Pro (Binario)</h2>
+          <h2>Trackpad multitáctil</h2>
           <div style="display:flex;gap:6px;">
-            <button style="flex:0;min-width:0;padding:5px 10px;font-size:11px;" onclick="toggleKeyboard()">⌨️ Teclado</button>
-            <button style="flex:0;min-width:0;padding:5px 10px;font-size:11px;" onclick="openPresentation()">📽️ Pres.</button>
+            <button style="flex:0;min-width:0;padding:5px 10px;font-size:11px;" onclick="toggleKeyboard()">Teclado</button>
+            <button style="flex:0;min-width:0;padding:5px 10px;font-size:11px;" onclick="openPresentation()">Presentar</button>
           </div>
         </div>
         <div class="touchpad" id="touchpad">
@@ -384,8 +526,8 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
         </div>
         <div class="slider-row">
           <span>Velocidad</span>
-          <input type="range" id="sens-range" min="0.8" max="3.0" step="0.1" value="1.5">
-          <span class="slider-val" id="sens-label">1.5x</span>
+          <input type="range" id="sens-range" min="1.0" max="6.0" step="0.2" value="3.2">
+          <span class="slider-val" id="sens-label">3.2x</span>
           <label class="chk"><input type="checkbox" id="nat-scroll" checked> Natural</label>
         </div>
       </div>
@@ -413,10 +555,10 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
       </div>
     </div>
 
-    <!-- TAB 3: ARCHIVOS Y CAPTURA -->
+    <!-- TAB 4: ARCHIVOS Y CAPTURA -->
     <div class="tab-pane hidden" id="tab-files" style="display:flex;flex-direction:column;gap:12px;">
       <div class="card">
-        <div class="card-head"><h2>Enviar archivos al PC</h2><span class="badge">Múltiple · SHA-256</span></div>
+        <div class="card-head"><h2>Enviar archivos al PC</h2><span class="badge">Múltiple</span></div>
         <label class="file-label primary">
           Elegir fotos, videos o documentos
           <input type="file" id="file-input" multiple onchange="uploadFiles(this)">
@@ -428,7 +570,7 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
       <div class="card">
         <div class="card-head"><h2>Captura instantánea del PC</h2><span class="badge" id="shot-meta">Listo</span></div>
         <div class="row">
-          <button class="primary" onclick="takeScreenshot(false)">📸 Capturar ahora</button>
+          <button class="primary" onclick="takeScreenshot(false)">Capturar pantalla</button>
           <a id="shot-dl" class="dl-link hidden" download="maca-captura.jpg" style="padding:11px 14px;">Guardar</a>
         </div>
         <img id="shot-img" class="shot-img" alt="Captura del PC">
@@ -440,15 +582,15 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
       </div>
     </div>
 
-    <!-- TAB 4: MEDIA -->
-    <div class="tab-pane hidden" id="tab-media" style="display:flex;flex-direction:column;gap:12px;">
+    <!-- TAB 5: MEDIA Y CONTROL PC -->
+    <div class="tab-pane hidden" id="tab-pc" style="display:flex;flex-direction:column;gap:12px;">
       <div class="card">
         <div class="card-head"><h2>Reproducción en vivo</h2><span class="badge" id="media-state">Detenido</span></div>
         <div class="media-stage">
           <div class="media-bg" id="media-bg"></div>
           <div class="media-inner">
             <img id="media-cover" class="media-cover" alt="Carátula">
-            <div id="media-fallback" class="media-fallback">🎵</div>
+            <div id="media-fallback" class="media-fallback">♪</div>
             <div style="min-width:0;">
               <div class="track" id="media-title">Sin reproducción activa</div>
               <div class="artist" id="media-artist">—</div>
@@ -461,40 +603,37 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
           <button onclick="mediaCmd('next')">Sig. ⏭</button>
         </div>
         <div class="slider-row">
-          <span>🔊 Volumen</span>
+          <span>Volumen</span>
           <input type="range" id="vol-range" min="0" max="100" step="1" value="50" oninput="onVolInput(this.value)">
           <span class="slider-val" id="vol-label">50%</span>
           <button style="flex:0;min-width:44px;padding:7px;" onclick="mediaCmd('vol-mute')" id="mute-btn">🔇</button>
         </div>
       </div>
-    </div>
 
-    <!-- TAB 5: CONTROL DEL PC -->
-    <div class="tab-pane hidden" id="tab-pc" style="display:flex;flex-direction:column;gap:12px;">
       <div class="card">
         <div class="card-head"><h2>Pantalla y sonido</h2></div>
         <div class="slider-row">
-          <span>☀️ Brillo</span>
+          <span>Brillo</span>
           <input type="range" id="bri-range" min="15" max="100" step="1" value="100" oninput="onBriInput(this.value)">
           <span class="slider-val" id="bri-label">100%</span>
         </div>
         <div class="toggle-row">
           <div>
-            <div style="font-size:14px;font-weight:700;">🌙 Luz nocturna</div>
-            <div class="sub">Reduce luz azul de la pantalla</div>
+            <div style="font-size:14px;font-weight:700;">Luz nocturna</div>
+            <div class="sub">Reduce la luz azul de tu pantalla</div>
           </div>
           <input type="checkbox" id="night-toggle" onchange="toggleNightLight(this.checked)" style="width:22px;height:22px;accent-color:#7aa2f7;">
         </div>
-        <button onclick="ringPc()">🔔 Hacer sonar el PC (Encontrar equipo)</button>
+        <button onclick="ringPc()">Hacer sonar el PC (Encontrar equipo)</button>
       </div>
 
       <div class="card">
-        <div class="card-head"><h2>Energía y sesión</h2><span class="badge">Con confirmación</span></div>
+        <div class="card-head"><h2>Energía y sesión</h2><span class="badge">Seguro</span></div>
         <div class="power-grid">
-          <button onclick="askPower('lock', '¿Bloquear la pantalla de tu PC ahora?')">🔒 Bloquear</button>
-          <button onclick="askPower('suspend', '¿Suspender tu PC ahora?')">🌙 Suspender</button>
-          <button class="danger-btn" onclick="askPower('reboot', '¿Reiniciar tu PC? Se cerrarán las apps abiertas.')">🔄 Reiniciar</button>
-          <button class="danger-btn" onclick="askPower('poweroff', '¿Apagar tu PC por completo?')">⏻ Apagar</button>
+          <button onclick="askPower('lock', '¿Bloquear la pantalla de tu PC ahora?')">Bloquear</button>
+          <button onclick="askPower('suspend', '¿Suspender tu PC ahora?')">Suspender</button>
+          <button class="danger-btn" onclick="askPower('reboot', '¿Reiniciar tu PC? Se cerrarán las apps abiertas.')">Reiniciar</button>
+          <button class="danger-btn" onclick="askPower('poweroff', '¿Apagar tu PC por completo?')">Apagar</button>
         </div>
       </div>
     </div>
@@ -535,11 +674,26 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
 </div>
 
 <nav class="tabbar hidden" id="tabbar">
-  <button class="tab-btn active" data-tab="home" onclick="switchTab('home', this)"><span class="ico">⚡</span>Inicio</button>
-  <button class="tab-btn" data-tab="mouse" onclick="switchTab('mouse', this)"><span class="ico">🖱️</span>Trackpad</button>
-  <button class="tab-btn" data-tab="files" onclick="switchTab('files', this)"><span class="ico">📁</span>Archivos</button>
-  <button class="tab-btn" data-tab="media" onclick="switchTab('media', this)"><span class="ico">🎵</span>Media</button>
-  <button class="tab-btn" data-tab="pc" onclick="switchTab('pc', this)"><span class="ico">💻</span>PC</button>
+  <button class="tab-btn active" data-tab="home" onclick="switchTab('home', this)">
+    <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+    Inicio
+  </button>
+  <button class="tab-btn" data-tab="screen" onclick="switchTab('screen', this)">
+    <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+    Pantalla
+  </button>
+  <button class="tab-btn" data-tab="mouse" onclick="switchTab('mouse', this)">
+    <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 15h16M12 15v5"/></svg>
+    Trackpad
+  </button>
+  <button class="tab-btn" data-tab="files" onclick="switchTab('files', this)">
+    <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+    Archivos
+  </button>
+  <button class="tab-btn" data-tab="pc" onclick="switchTab('pc', this)">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    Control
+  </button>
 </nav>
 <div class="toast" id="toast"></div>
 
@@ -550,6 +704,7 @@ let ws = null;
 let wsReconnectTimer = null;
 let lastArtSignature = "";
 let pendingPowerAction = null;
+let currentTab = "home";
 
 function haptic(ms) {
   try { if (navigator.vibrate) navigator.vibrate(ms); } catch (_) {}
@@ -564,6 +719,8 @@ function toast(msg) {
 }
 
 function switchTab(id, btn) {
+  if (currentTab === "screen" && id !== "screen") stopScreenStream();
+  currentTab = id;
   document.querySelectorAll(".tab-pane").forEach(p => p.classList.add("hidden"));
   document.getElementById("tab-" + id).classList.remove("hidden");
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
@@ -573,9 +730,10 @@ function switchTab(id, btn) {
     if (found) found.classList.add("active");
   }
   if (id === "files") refreshFiles();
-  if (id === "media") refreshMedia();
   if (id === "home" || id === "pc") refreshStats();
+  if (id === "pc") refreshMedia();
   if (id === "home") refreshClipHistory();
+  if (id === "screen") startScreenStream();
 }
 
 function defaultDeviceName() {
@@ -598,6 +756,7 @@ async function api(path, opts = {}) {
   if (res.status === 401) {
     localStorage.removeItem(TOKEN_KEY);
     token = "";
+    stopScreenStream();
     if (ws) { try { ws.close(); } catch (_) {} }
     showPairMode();
     throw new Error("Sesión expirada");
@@ -644,28 +803,53 @@ function connectWs() {
   };
 }
 
+function activeInputWs() {
+  if (screenWs && screenWs.readyState === WebSocket.OPEN) return screenWs;
+  if (ws && ws.readyState === WebSocket.OPEN) return ws;
+  return null;
+}
+
 function wsSendJson(obj) {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(obj));
-    return true;
-  }
+  const s = activeInputWs();
+  if (s) { s.send(JSON.stringify(obj)); return true; }
   return false;
 }
 
-function wsSendBin5(op, a, b) {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+function wsSendBin5(op, a, b, dropIfBusy) {
+  const s = activeInputWs();
+  if (!s) return false;
+  if (dropIfBusy && s.bufferedAmount > 64) return false;
   const buf = new ArrayBuffer(5);
   const v = new DataView(buf);
   v.setUint8(0, op);
-  v.setInt16(1, Math.max(-32000, Math.min(32000, a)), false);
-  v.setInt16(3, Math.max(-32000, Math.min(32000, b)), false);
-  ws.send(buf);
+  if (op === 0x06) {
+    v.setUint16(1, Math.max(0, Math.min(65535, a)), false);
+    v.setUint16(3, Math.max(0, Math.min(65535, b)), false);
+  } else {
+    v.setInt16(1, Math.max(-32000, Math.min(32000, a)), false);
+    v.setInt16(3, Math.max(-32000, Math.min(32000, b)), false);
+  }
+  s.send(buf);
+  return true;
+}
+
+function wsSendBinClickAbs(btn, nx, ny) {
+  const s = activeInputWs();
+  if (!s) return false;
+  const buf = new ArrayBuffer(6);
+  const v = new DataView(buf);
+  v.setUint8(0, 0x07);
+  v.setUint8(1, btn);
+  v.setUint16(2, Math.max(0, Math.min(65535, nx)), false);
+  v.setUint16(4, Math.max(0, Math.min(65535, ny)), false);
+  s.send(buf);
   return true;
 }
 
 function wsSendBin2(op, code) {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
-  ws.send(new Uint8Array([op, code]));
+  const s = activeInputWs();
+  if (!s) return false;
+  s.send(new Uint8Array([op, code]));
   return true;
 }
 
@@ -705,6 +889,312 @@ async function bootApp() {
     await Promise.all([refreshStats(), refreshFiles(), refreshMedia(), refreshClipHistory()]);
   } catch (_) {}
 }
+
+// --- PANTALLA REMOTA EN VIVO ---
+let screenWs = null;
+let screenQuality = localStorage.getItem("mc_scr_q") || "balanced";
+let screenMode = localStorage.getItem("mc_scr_mode") || "touch"; // touch | cursor
+let screenDecoding = false;
+let pendingFrameBuf = null;
+let fpsCounter = 0;
+let fpsLastAt = performance.now();
+let screenInfoText = "";
+let screenIsFs = false;
+
+function setScreenMode(m) {
+  screenMode = m;
+  localStorage.setItem("mc_scr_mode", m);
+  document.querySelectorAll("#scr-mode-seg button").forEach(b => b.classList.toggle("active", b.dataset.mode === m));
+  document.getElementById("hud-mode-btn").textContent = m === "touch" ? "Táctil" : "Cursor";
+}
+function toggleScreenMode() {
+  setScreenMode(screenMode === "touch" ? "cursor" : "touch");
+  haptic(10);
+  toast(screenMode === "touch" ? "Modo toque directo" : "Modo cursor de precisión");
+}
+function setScreenQuality(q) {
+  screenQuality = q;
+  localStorage.setItem("mc_scr_q", q);
+  document.querySelectorAll("#scr-qual-seg button").forEach(b => b.classList.toggle("active", b.dataset.q === q));
+  if (screenWs) {
+    stopScreenStream();
+    startScreenStream();
+  }
+}
+
+function toggleFsKb() {
+  const bar = document.getElementById("fs-kb-bar");
+  bar.classList.toggle("hidden");
+  if (!bar.classList.contains("hidden")) {
+    document.getElementById("fs-kb-input").focus();
+  }
+}
+
+async function sendFsText() {
+  const box = document.getElementById("fs-kb-input");
+  const text = box.value;
+  if (!text) return;
+  haptic(8);
+  wsSendJson({ type: "text", text });
+  box.value = "";
+}
+document.getElementById("fs-kb-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); sendFsText(); }
+});
+
+async function toggleScreenFullscreen() {
+  const shell = document.getElementById("screen-shell");
+  screenIsFs = !screenIsFs;
+  shell.classList.toggle("is-fs", screenIsFs);
+  document.getElementById("hud-fs-btn").textContent = screenIsFs ? "✕" : "⛶";
+  try {
+    if (screenIsFs) {
+      if (shell.requestFullscreen) await shell.requestFullscreen();
+      if (screen.orientation && screen.orientation.lock) {
+        await screen.orientation.lock("landscape").catch(() => {});
+      }
+    } else {
+      if (document.fullscreenElement && document.exitFullscreen) await document.exitFullscreen();
+      if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock();
+    }
+  } catch (_) {}
+}
+
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement && screenIsFs) {
+    screenIsFs = false;
+    document.getElementById("screen-shell").classList.remove("is-fs");
+    document.getElementById("hud-fs-btn").textContent = "⛶";
+  }
+});
+
+function renderNextScreenFrame() {
+  if (screenDecoding || !pendingFrameBuf) return;
+  const buf = pendingFrameBuf;
+  pendingFrameBuf = null;
+  screenDecoding = true;
+  const canvas = document.getElementById("remote-canvas");
+  const ctx = canvas.getContext("2d");
+  const blob = new Blob([buf], { type: "image/jpeg" });
+
+  if (window.createImageBitmap) {
+    createImageBitmap(blob).then((bmp) => {
+      if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+        canvas.width = bmp.width;
+        canvas.height = bmp.height;
+      }
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close();
+      fpsCounter++;
+      const now = performance.now();
+      if (now - fpsLastAt >= 1000) {
+        const fps = Math.round((fpsCounter * 1000) / (now - fpsLastAt));
+        document.getElementById("scr-fps").textContent = `${fps} FPS${screenInfoText ? " · " + screenInfoText : ""}`;
+        fpsCounter = 0;
+        fpsLastAt = now;
+      }
+    }).catch(() => {}).finally(() => {
+      screenDecoding = false;
+      if (pendingFrameBuf) renderNextScreenFrame();
+    });
+  } else {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      if (canvas.width !== img.width || canvas.height !== img.height) {
+        canvas.width = img.width;
+        canvas.height = img.height;
+      }
+      ctx.drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+      screenDecoding = false;
+      if (pendingFrameBuf) renderNextScreenFrame();
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      screenDecoding = false;
+    };
+    img.src = url;
+  }
+}
+
+function startScreenStream() {
+  if (!token) return;
+  if (screenWs && (screenWs.readyState === WebSocket.OPEN || screenWs.readyState === WebSocket.CONNECTING)) return;
+  document.getElementById("scr-status").textContent = "Conectando...";
+  document.getElementById("scr-toggle-btn").textContent = "Detener";
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const url = `${proto}//${location.host}/api/screen/ws?token=${encodeURIComponent(token)}&quality=${encodeURIComponent(screenQuality)}`;
+  screenWs = new WebSocket(url);
+  screenWs.binaryType = "arraybuffer";
+  fpsCounter = 0;
+  fpsLastAt = performance.now();
+
+  screenWs.onopen = () => {
+    document.getElementById("scr-status").textContent = "En vivo";
+    document.getElementById("scr-placeholder").classList.add("hidden");
+  };
+  screenWs.onmessage = (ev) => {
+    if (typeof ev.data === "string") {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "screen_info") {
+          screenInfoText = `${msg.width}x${msg.height}`;
+        } else if (msg.type === "error") {
+          toast(msg.message || "Error en pantalla remota");
+          stopScreenStream();
+        }
+      } catch (_) {}
+      return;
+    }
+    // Sobrescribe con el fotograma más reciente (0 lag acumulado)
+    pendingFrameBuf = ev.data;
+    renderNextScreenFrame();
+  };
+  screenWs.onclose = () => {
+    screenWs = null;
+    document.getElementById("scr-status").textContent = "En pausa";
+    document.getElementById("scr-toggle-btn").textContent = "Conectar";
+    document.getElementById("scr-fps").textContent = "Detenido";
+    document.getElementById("scr-placeholder").classList.remove("hidden");
+  };
+}
+
+function stopScreenStream() {
+  if (screenWs) {
+    try { screenWs.close(); } catch (_) {}
+    screenWs = null;
+  }
+  pendingFrameBuf = null;
+}
+
+function toggleScreenStream() {
+  if (screenWs) stopScreenStream();
+  else startScreenStream();
+}
+
+// Control táctil exacto sobre la pantalla remota
+(function initRemoteScreenTouch() {
+  const canvas = document.getElementById("remote-canvas");
+  const shell = document.getElementById("screen-shell");
+
+  function spawnRing(clientX, clientY) {
+    const r = shell.getBoundingClientRect();
+    const dot = document.createElement("div");
+    dot.className = "touch-ring";
+    dot.style.left = (clientX - r.left) + "px";
+    dot.style.top = (clientY - r.top) + "px";
+    shell.appendChild(dot);
+    requestAnimationFrame(() => { dot.style.transform = "scale(1.5)"; dot.style.opacity = "0"; });
+    setTimeout(() => dot.remove(), 250);
+  }
+
+  function clientToNorm(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return { nx: 0, ny: 0 };
+    const nx = Math.round(Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * 65535);
+    const ny = Math.round(Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)) * 65535);
+    return { nx, ny };
+  }
+
+  let mode = "idle"; // idle | one | two | drag
+  let maxT = 0, startAt = 0, startX = 0, startY = 0, lastX = 0, lastY = 0, moved = 0;
+  let longTimer = null, longFired = false;
+  let twoY = 0, scrollAcc = 0;
+
+  canvas.addEventListener("touchstart", (e) => {
+    e.preventDefault();
+    clearTimeout(longTimer);
+    longFired = false;
+    const n = e.touches.length;
+    maxT = Math.max(maxT, n);
+
+    if (n === 1 && mode === "idle") {
+      const t = e.touches[0];
+      startX = lastX = t.clientX;
+      startY = lastY = t.clientY;
+      moved = 0;
+      startAt = performance.now();
+      mode = "one";
+      if (screenMode === "touch") {
+        const { nx, ny } = clientToNorm(t.clientX, t.clientY);
+        wsSendBin5(0x06, nx, ny, false);
+        longTimer = setTimeout(() => {
+          if (mode === "one" && moved < 10) {
+            longFired = true;
+            haptic(20);
+            wsSendBinClickAbs(3, nx, ny);
+            spawnRing(startX, startY);
+          }
+        }, 430);
+      }
+    } else if (n === 2) {
+      if (mode === "drag") wsSendBin2(0x05, 1);
+      mode = "two";
+      twoY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+      scrollAcc = 0;
+    }
+  }, { passive: false });
+
+  canvas.addEventListener("touchmove", (e) => {
+    e.preventDefault();
+    if ((mode === "one" || mode === "drag") && e.touches.length === 1 && maxT === 1) {
+      const t = e.touches[0];
+      const dx = t.clientX - lastX;
+      const dy = t.clientY - lastY;
+      lastX = t.clientX; lastY = t.clientY;
+      moved += Math.hypot(dx, dy);
+      if (moved > 8) clearTimeout(longTimer);
+
+      if (screenMode === "touch") {
+        const { nx, ny } = clientToNorm(t.clientX, t.clientY);
+        if (mode === "one" && moved > 10 && !longFired) {
+          mode = "drag";
+          wsSendBin2(0x04, 1);
+        }
+        wsSendBin5(0x06, nx, ny, true);
+      } else {
+        wsSendBin5(0x01, Math.round(dx * 2.8), Math.round(dy * 2.8), true);
+      }
+    } else if (mode === "two" && e.touches.length === 2) {
+      const midY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+      scrollAcc += -(midY - twoY);
+      twoY = midY;
+      const sy = Math.trunc(scrollAcc / 14);
+      if (sy !== 0) {
+        scrollAcc -= sy * 14;
+        wsSendBin5(0x02, 0, sy, true);
+      }
+    }
+  }, { passive: false });
+
+  function endScreenTouch(e) {
+    e.preventDefault();
+    clearTimeout(longTimer);
+    if (e.touches.length > 0) return;
+
+    if (mode === "drag") {
+      wsSendBin2(0x05, 1);
+    } else if (maxT === 2 && Math.abs(scrollAcc) < 8 && (performance.now() - startAt) < 280) {
+      wsSendBin2(0x03, 3);
+      haptic(14);
+    } else if (maxT === 1 && !longFired && moved < 11 && (performance.now() - startAt) < 280) {
+      haptic(10);
+      spawnRing(startX, startY);
+      if (screenMode === "touch") {
+        const { nx, ny } = clientToNorm(startX, startY);
+        wsSendBinClickAbs(1, nx, ny);
+      } else {
+        wsSendBin2(0x03, 1);
+      }
+    }
+    mode = "idle";
+    maxT = 0;
+  }
+
+  canvas.addEventListener("touchend", endScreenTouch, { passive: false });
+  canvas.addEventListener("touchcancel", endScreenTouch, { passive: false });
+})();
 
 async function refreshStats() {
   if (!token) return;
@@ -899,7 +1389,7 @@ async function refreshClipHistory() {
   for (const it of items.slice(0, 5)) {
     const d = document.createElement("div");
     d.className = "clip-item";
-    d.textContent = (it.source === "pc" ? "💻 " : "📱 ") + it.text;
+    d.textContent = (it.source === "pc" ? "PC · " : "Móvil · ") + it.text;
     d.onclick = () => {
       document.getElementById("clip-box").value = it.text;
       if (navigator.clipboard) navigator.clipboard.writeText(it.text).catch(() => {});
@@ -924,7 +1414,6 @@ async function sendNotify() {
   }
 }
 
-// Subida múltiple con progreso real
 async function uploadFiles(input) {
   const files = Array.from(input.files || []);
   if (!files.length) return;
@@ -1016,7 +1505,6 @@ async function takeScreenshot(jumpToTab) {
   toast("Captura recibida");
 }
 
-// Teclado remoto
 function toggleKeyboard() {
   const card = document.getElementById("kb-card");
   card.classList.toggle("hidden");
@@ -1039,12 +1527,8 @@ async function sendTypedText() {
   }
   box.value = "";
 }
-
 document.getElementById("kb-input").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    e.preventDefault();
-    sendTypedText();
-  }
+  if (e.key === "Enter") { e.preventDefault(); sendTypedText(); }
 });
 
 function sendKey(key) {
@@ -1058,48 +1542,25 @@ function sendKey(key) {
   }
 }
 
-// Modo Presentación
 let presSecs = 0, presIv = null;
 function fmtTimer(s) {
-  const m = String(Math.floor(s / 60)).padStart(2, "0");
-  const r = String(s % 60).padStart(2, "0");
-  return `${m}:${r}`;
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
-function openPresentation() {
-  document.getElementById("pres-modal").classList.remove("hidden");
-}
-function closePresentation() {
-  document.getElementById("pres-modal").classList.add("hidden");
-}
+function openPresentation() { document.getElementById("pres-modal").classList.remove("hidden"); }
+function closePresentation() { document.getElementById("pres-modal").classList.add("hidden"); }
 function togglePresTimer() {
   const btn = document.getElementById("pres-tbtn");
-  if (presIv) {
-    clearInterval(presIv);
-    presIv = null;
-    btn.textContent = "Reanudar";
-  } else {
-    presIv = setInterval(() => {
-      presSecs++;
-      document.getElementById("pres-timer").textContent = fmtTimer(presSecs);
-    }, 1000);
+  if (presIv) { clearInterval(presIv); presIv = null; btn.textContent = "Reanudar"; }
+  else {
+    presIv = setInterval(() => { presSecs++; document.getElementById("pres-timer").textContent = fmtTimer(presSecs); }, 1000);
     btn.textContent = "Pausar";
   }
 }
-function resetPresTimer() {
-  presSecs = 0;
-  document.getElementById("pres-timer").textContent = "00:00";
-}
-function presKey(k) {
-  haptic(16);
-  sendKey(k);
-}
+function resetPresTimer() { presSecs = 0; document.getElementById("pres-timer").textContent = "00:00"; }
+function presKey(k) { haptic(16); sendKey(k); }
+function padClick(code) { haptic(10); wsSendBin2(0x03, code); }
 
-function padClick(code) {
-  haptic(10);
-  wsSendBin2(0x03, code);
-}
-
-// Trackpad Pro: tramas binarias 5B, suavizado EMA, curva suave, scroll con inercia y gestos de 3 dedos
+// Trackpad recalibrado para pantallas Full HD (ágil, sin lag en cola y con inercia)
 (function initTouchpad() {
   const pad = document.getElementById("touchpad");
   const badge = document.getElementById("pad-badge");
@@ -1107,7 +1568,7 @@ function padClick(code) {
   const sensLabel = document.getElementById("sens-label");
   const natCheck = document.getElementById("nat-scroll");
 
-  let sens = parseFloat(localStorage.getItem("mc_sens") || "1.5");
+  let sens = parseFloat(localStorage.getItem("mc_sens_v5") || "3.2");
   let naturalScroll = localStorage.getItem("mc_nat") !== "0";
   sensRange.value = sens;
   sensLabel.textContent = sens.toFixed(1) + "x";
@@ -1116,7 +1577,7 @@ function padClick(code) {
   sensRange.addEventListener("input", () => {
     sens = parseFloat(sensRange.value);
     sensLabel.textContent = sens.toFixed(1) + "x";
-    localStorage.setItem("mc_sens", String(sens));
+    localStorage.setItem("mc_sens_v5", String(sens));
   });
   natCheck.addEventListener("change", () => {
     naturalScroll = natCheck.checked;
@@ -1134,44 +1595,34 @@ function padClick(code) {
   function spawnRipple(clientX, clientY) {
     const r = pad.getBoundingClientRect();
     const dot = document.createElement("div");
-    dot.className = "pad-ripple";
+    dot.className = "touch-ring";
     dot.style.left = (clientX - r.left) + "px";
     dot.style.top = (clientY - r.top) + "px";
     pad.appendChild(dot);
-    requestAnimationFrame(() => {
-      dot.style.transform = "scale(1.65)";
-      dot.style.opacity = "0";
-    });
+    requestAnimationFrame(() => { dot.style.transform = "scale(1.65)"; dot.style.opacity = "0"; });
     setTimeout(() => dot.remove(), 250);
   }
 
-  let mode = "idle"; // idle | one | two | three | drag
+  let mode = "idle";
   let maxTouches = 0;
   let lastX = 0, lastY = 0, totalMove = 0, startAt = 0, lastTapAt = 0;
-  let smoothDx = 0, smoothDy = 0, accX = 0, accY = 0, lastSendAt = 0;
+  let smoothDx = 0, smoothDy = 0, accX = 0, accY = 0, rafId = 0;
   let twoX = 0, twoY = 0, twoMove = 0, twoStartAt = 0;
   let scrollAccX = 0, scrollAccY = 0, scrollVelX = 0, scrollVelY = 0, inertiaId = 0;
   let threeStartX = 0, threeStartY = 0, threeFired = false;
   let tapClientX = 0, tapClientY = 0;
 
   function stopInertia() {
-    if (inertiaId) {
-      cancelAnimationFrame(inertiaId);
-      inertiaId = 0;
-    }
-    scrollVelX = 0;
-    scrollVelY = 0;
+    if (inertiaId) { cancelAnimationFrame(inertiaId); inertiaId = 0; }
+    scrollVelX = 0; scrollVelY = 0;
   }
 
   function startInertia() {
-    const STEP = 14;
+    const STEP = 13;
     function step() {
       scrollVelX *= 0.90;
       scrollVelY *= 0.90;
-      if (Math.abs(scrollVelX) < 0.7 && Math.abs(scrollVelY) < 0.7) {
-        inertiaId = 0;
-        return;
-      }
+      if (Math.abs(scrollVelX) < 0.7 && Math.abs(scrollVelY) < 0.7) { inertiaId = 0; return; }
       scrollAccX += scrollVelX;
       scrollAccY += scrollVelY;
       const sx = Math.trunc(scrollAccX / STEP);
@@ -1179,32 +1630,28 @@ function padClick(code) {
       if (sx !== 0 || sy !== 0) {
         scrollAccX -= sx * STEP;
         scrollAccY -= sy * STEP;
-        wsSendBin5(0x02, sx, sy);
+        wsSendBin5(0x02, sx, sy, true);
       }
       inertiaId = requestAnimationFrame(step);
     }
     inertiaId = requestAnimationFrame(step);
   }
 
-  function flushMove(force) {
-    const now = performance.now();
-    if (!force && now - lastSendAt < 8) return;
+  function flushMove() {
+    rafId = 0;
     const dx = Math.trunc(accX);
     const dy = Math.trunc(accY);
     if (dx !== 0 || dy !== 0) {
-      wsSendBin5(0x01, dx, dy);
-      accX -= dx;
-      accY -= dy;
-      lastSendAt = now;
+      if (wsSendBin5(0x01, dx, dy, true)) {
+        accX -= dx;
+        accY -= dy;
+      }
     }
   }
 
   function centroid(touches, count) {
     let x = 0, y = 0;
-    for (let i = 0; i < count; i++) {
-      x += touches[i].clientX;
-      y += touches[i].clientY;
-    }
+    for (let i = 0; i < count; i++) { x += touches[i].clientX; y += touches[i].clientY; }
     return { x: x / count, y: y / count };
   }
 
@@ -1253,16 +1700,16 @@ function padClick(code) {
       const rdy = t.clientY - lastY;
       lastX = t.clientX; lastY = t.clientY;
 
-      // Suavizado EMA para eliminar micro-temblor táctil sin meter lag
-      smoothDx = smoothDx * 0.30 + rdx * 0.70;
-      smoothDy = smoothDy * 0.30 + rdy * 0.70;
+      smoothDx = smoothDx * 0.12 + rdx * 0.88;
+      smoothDy = smoothDy * 0.12 + rdy * 0.88;
       const speed = Math.hypot(smoothDx, smoothDy);
       totalMove += Math.hypot(rdx, rdy);
 
-      const gain = sens * (0.58 + Math.pow(Math.min(speed, 34) / 14, 1.32) * 1.12);
+      // Curva ágil: precisa en movimientos lentos y cruza 1920px de una pasada rápida
+      const gain = sens * (0.95 + Math.pow(Math.min(speed, 28) / 10, 1.25) * 0.95);
       accX += smoothDx * gain;
       accY += smoothDy * gain;
-      flushMove(false);
+      if (!rafId) rafId = requestAnimationFrame(flushMove);
     } else if (mode === "two" && e.touches.length === 2 && maxTouches === 2) {
       const m = centroid(e.touches, 2);
       const dx = m.x - twoX;
@@ -1278,13 +1725,13 @@ function padClick(code) {
       scrollAccX += sdx;
       scrollAccY += sdy;
 
-      const STEP = 14;
+      const STEP = 13;
       const sx = Math.trunc(scrollAccX / STEP);
       const sy = Math.trunc(scrollAccY / STEP);
       if (sx !== 0 || sy !== 0) {
         scrollAccX -= sx * STEP;
         scrollAccY -= sy * STEP;
-        wsSendBin5(0x02, sx, sy);
+        wsSendBin5(0x02, sx, sy, true);
         showBadge("Scroll", false);
       }
     } else if (mode === "three" && e.touches.length >= 3 && !threeFired) {
@@ -1293,8 +1740,7 @@ function padClick(code) {
       const dy = m.y - threeStartY;
       if (Math.hypot(dx, dy) > 44) {
         threeFired = true;
-        let g = "";
-        let label = "";
+        let g = "", label = "";
         if (Math.abs(dx) > Math.abs(dy)) {
           g = dx < 0 ? "three_left" : "three_right";
           label = dx < 0 ? "Escritorio →" : "← Escritorio";
@@ -1313,7 +1759,7 @@ function padClick(code) {
     e.preventDefault();
     if (e.touches.length > 0) return;
 
-    flushMove(true);
+    if (rafId) { cancelAnimationFrame(rafId); flushMove(); }
     const now = performance.now();
     if (mode === "drag") {
       wsSendBin2(0x05, 1);
@@ -1325,7 +1771,7 @@ function padClick(code) {
         haptic(14);
         spawnRipple(twoX, twoY);
         showBadge("Clic derecho", false);
-      } else if (Math.abs(scrollVelY) > 2.2 || Math.abs(scrollVelX) > 2.2) {
+      } else if (Math.abs(scrollVelY) > 2.0 || Math.abs(scrollVelX) > 2.0) {
         startInertia();
       }
     } else if (maxTouches === 1 && totalMove < 10 && (now - startAt) < 230) {
@@ -1335,7 +1781,6 @@ function padClick(code) {
       showBadge("Clic izquierdo", false);
       lastTapAt = now;
     }
-
     mode = "idle";
     maxTouches = 0;
   }
@@ -1344,7 +1789,15 @@ function padClick(code) {
   pad.addEventListener("touchcancel", finishTouch, { passive: false });
 })();
 
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && currentTab === "screen") stopScreenStream();
+  else if (!document.hidden && currentTab === "screen" && token) startScreenStream();
+});
+
 (async function init() {
+  setScreenMode(screenMode);
+  document.querySelectorAll("#scr-qual-seg button").forEach(b => b.classList.toggle("active", b.dataset.q === screenQuality));
+
   const params = new URLSearchParams(window.location.search);
   const pairCode = params.get("pair");
   if (pairCode) {
@@ -1358,13 +1811,8 @@ function padClick(code) {
   }
   setInterval(() => {
     if (!token || document.hidden) return;
-    if (!document.getElementById("tab-home").classList.contains("hidden")
-      || !document.getElementById("tab-pc").classList.contains("hidden")) {
-      refreshStats();
-    }
-    if (!document.getElementById("tab-media").classList.contains("hidden")) {
-      refreshMedia();
-    }
+    if (currentTab === "home" || currentTab === "pc") refreshStats();
+    if (currentTab === "pc") refreshMedia();
   }, 4000);
 })();
 </script>

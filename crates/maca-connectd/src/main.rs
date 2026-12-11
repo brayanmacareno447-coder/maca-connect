@@ -1,4 +1,5 @@
 mod input;
+mod screen;
 mod system;
 mod web_ui;
 
@@ -23,6 +24,7 @@ use maca_connect_proto::{
 };
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use qrcode::{Color as QrColor, QrCode};
+use screen::{preset_from_name, spawn_screen_stream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -78,6 +80,7 @@ struct AppState {
 #[derive(Deserialize)]
 struct TokenQuery {
     token: Option<String>,
+    quality: Option<String>,
 }
 
 fn now_unix() -> u64 {
@@ -300,6 +303,68 @@ fn build_status(state: &AppState, data: &PersistedState) -> StatusResponse {
     }
 }
 
+fn handle_binary_input(state: &AppState, b: &[u8]) {
+    match b {
+        [0x01, xh, xl, yh, yl] => {
+            let dx = i16::from_be_bytes([*xh, *xl]) as i32;
+            let dy = i16::from_be_bytes([*yh, *yl]) as i32;
+            state.input.move_rel(dx, dy);
+        }
+        [0x02, xh, xl, yh, yl] => {
+            let dx = i16::from_be_bytes([*xh, *xl]) as i32;
+            let dy = i16::from_be_bytes([*yh, *yl]) as i32;
+            state.input.scroll(dx, dy);
+        }
+        [0x03, btn] => state.input.click_code(*btn),
+        [0x04, btn] => state.input.button_down_code(*btn),
+        [0x05, btn] => state.input.button_up_code(*btn),
+        [0x06, xh, xl, yh, yl] => {
+            let nx = u16::from_be_bytes([*xh, *xl]);
+            let ny = u16::from_be_bytes([*yh, *yl]);
+            state.input.move_abs_norm(nx, ny);
+        }
+        [0x07, btn, xh, xl, yh, yl] => {
+            let nx = u16::from_be_bytes([*xh, *xl]);
+            let ny = u16::from_be_bytes([*yh, *yl]);
+            state.input.click_abs_norm(*btn, nx, ny);
+        }
+        _ => {}
+    }
+}
+
+async fn handle_text_command(state: &AppState, socket: &mut WebSocket, txt: &str) {
+    if let Ok(cmd) = serde_json::from_str::<WsClientCommand>(txt) {
+        match cmd {
+            WsClientCommand::Move { dx, dy } => state.input.move_rel(dx, dy),
+            WsClientCommand::Click { button } => state.input.click(&button),
+            WsClientCommand::ButtonDown { button } => state.input.button_down(&button),
+            WsClientCommand::ButtonUp { button } => state.input.button_up(&button),
+            WsClientCommand::Scroll { dx, dy } => state.input.scroll(dx, dy),
+            WsClientCommand::Key { key } => {
+                let _ = press_key(&key);
+            }
+            WsClientCommand::Text { text } => {
+                let _ = type_text(&text);
+            }
+            WsClientCommand::Gesture { gesture } => {
+                let _ = run_gesture(&gesture);
+            }
+            WsClientCommand::Media { action } => {
+                if exec_media_action(&action) {
+                    broadcast_media(state);
+                }
+            }
+            WsClientCommand::Volume { percent } => {
+                set_volume_percent(percent);
+                broadcast_media(state);
+            }
+            WsClientCommand::Ping => {
+                let _ = socket.send(Message::text("{\"type\":\"pong\"}")).await;
+            }
+        }
+    }
+}
+
 async fn index_html() -> Html<&'static str> {
     Html(web_ui::MOBILE_HTML)
 }
@@ -452,6 +517,65 @@ async fn api_ws(
     Ok(ws.on_upgrade(move |socket| handle_ws(socket, state, true)))
 }
 
+async fn api_screen_ws(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+    ws: WebSocketUpgrade,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_authorized(&state, &headers, q.token.as_deref()).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let quality = q.quality.clone();
+    Ok(ws.on_upgrade(move |socket| handle_screen_ws(socket, state, quality)))
+}
+
+async fn handle_screen_ws(mut socket: WebSocket, state: Arc<AppState>, quality: Option<String>) {
+    let preset = preset_from_name(quality.as_deref());
+    let mut handle = match spawn_screen_stream(preset) {
+        Ok(h) => h,
+        Err(e) => {
+            let err_json = serde_json::json!({"type": "error", "message": e}).to_string();
+            let _ = socket.send(Message::text(err_json)).await;
+            return;
+        }
+    };
+
+    let info = serde_json::json!({
+        "type": "screen_info",
+        "width": handle.screen_w,
+        "height": handle.screen_h
+    })
+    .to_string();
+    if socket.send(Message::text(info)).await.is_err() {
+        return;
+    }
+
+    loop {
+        tokio::select! {
+            changed = handle.rx.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                let frame = handle.rx.borrow_and_update().clone();
+                if let Some(jpeg) = frame {
+                    if socket.send(Message::Binary(jpeg.as_ref().clone().into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Binary(bin))) => handle_binary_input(&state, bin.as_ref()),
+                    Some(Ok(Message::Text(txt))) => handle_text_command(&state, &mut socket, txt.as_str()).await,
+                    Some(Ok(Message::Close(_))) | None => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 async fn handle_ws(mut socket: WebSocket, state: Arc<AppState>, allow_commands: bool) {
     let mut rx = state.events_tx.subscribe();
     loop {
@@ -470,60 +594,13 @@ async fn handle_ws(mut socket: WebSocket, state: Arc<AppState>, allow_commands: 
             incoming = socket.recv() => {
                 match incoming {
                     Some(Ok(Message::Binary(bin))) => {
-                        if !allow_commands {
-                            continue;
-                        }
-                        let b: &[u8] = bin.as_ref();
-                        match b {
-                            [0x01, xh, xl, yh, yl] => {
-                                let dx = i16::from_be_bytes([*xh, *xl]) as i32;
-                                let dy = i16::from_be_bytes([*yh, *yl]) as i32;
-                                state.input.move_rel(dx, dy);
-                            }
-                            [0x02, xh, xl, yh, yl] => {
-                                let dx = i16::from_be_bytes([*xh, *xl]) as i32;
-                                let dy = i16::from_be_bytes([*yh, *yl]) as i32;
-                                state.input.scroll(dx, dy);
-                            }
-                            [0x03, btn] => state.input.click_code(*btn),
-                            [0x04, btn] => state.input.button_down_code(*btn),
-                            [0x05, btn] => state.input.button_up_code(*btn),
-                            _ => {}
+                        if allow_commands {
+                            handle_binary_input(&state, bin.as_ref());
                         }
                     }
                     Some(Ok(Message::Text(txt))) => {
-                        if !allow_commands {
-                            continue;
-                        }
-                        if let Ok(cmd) = serde_json::from_str::<WsClientCommand>(txt.as_str()) {
-                            match cmd {
-                                WsClientCommand::Move { dx, dy } => state.input.move_rel(dx, dy),
-                                WsClientCommand::Click { button } => state.input.click(&button),
-                                WsClientCommand::ButtonDown { button } => state.input.button_down(&button),
-                                WsClientCommand::ButtonUp { button } => state.input.button_up(&button),
-                                WsClientCommand::Scroll { dx, dy } => state.input.scroll(dx, dy),
-                                WsClientCommand::Key { key } => {
-                                    let _ = press_key(&key);
-                                }
-                                WsClientCommand::Text { text } => {
-                                    let _ = type_text(&text);
-                                }
-                                WsClientCommand::Gesture { gesture } => {
-                                    let _ = run_gesture(&gesture);
-                                }
-                                WsClientCommand::Media { action } => {
-                                    if exec_media_action(&action) {
-                                        broadcast_media(&state);
-                                    }
-                                }
-                                WsClientCommand::Volume { percent } => {
-                                    set_volume_percent(percent);
-                                    broadcast_media(&state);
-                                }
-                                WsClientCommand::Ping => {
-                                    let _ = socket.send(Message::text("{\"type\":\"pong\"}")).await;
-                                }
-                            }
+                        if allow_commands {
+                            handle_text_command(&state, &mut socket, txt.as_str()).await;
                         }
                     }
                     Some(Ok(Message::Close(_))) | None => break,
@@ -1101,6 +1178,7 @@ async fn main() {
         .route("/local/share/{name}", delete(local_unshare_file))
         .route("/local/ws", get(local_ws))
         .route("/api/ws", get(api_ws))
+        .route("/api/screen/ws", get(api_screen_ws))
         .route("/api/pair/exchange", post(api_pair_exchange))
         .route("/api/status", get(api_status))
         .route("/api/system/stats", get(api_system_stats))
@@ -1132,7 +1210,7 @@ async fn main() {
         .await
         .expect("No se pudo abrir el puerto de maca-connectd");
     println!(
-        "maca-connectd v{} activo en http://{}:{} (equipo: {}, mDNS: {}, XTest binario)",
+        "maca-connectd v{} activo en http://{}:{} (equipo: {}, mDNS: {}, Pantalla en vivo + XTest)",
         env!("CARGO_PKG_VERSION"),
         detect_lan_ip(),
         port,
