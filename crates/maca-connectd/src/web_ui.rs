@@ -3,8 +3,8 @@ pub const PWA_MANIFEST: &str = r##"{
   "short_name": "Maca Connect",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b1020",
-  "theme_color": "#0b1020",
+  "background_color": "#090d1a",
+  "theme_color": "#090d1a",
   "icons": [
     {
       "src": "/icon.svg",
@@ -23,7 +23,7 @@ pub const APP_ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewB
       <stop offset="100%" stop-color="#bb9af7"/>
     </linearGradient>
   </defs>
-  <rect width="128" height="128" rx="28" fill="#0b1020"/>
+  <rect width="128" height="128" rx="28" fill="#090d1a"/>
   <rect x="6" y="6" width="116" height="116" rx="24" fill="none" stroke="url(#g)" stroke-width="4" opacity="0.55"/>
   <path d="M28 92V36h14l22 30 22-30h14v56H86V58L64 87 42 58v34H28z" fill="url(#g)"/>
 </svg>"##;
@@ -32,109 +32,184 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<meta name="theme-color" content="#0b1020">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#090d1a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <title>Maca Connect</title>
 <style>
   :root {
-    --bg: #0b1020;
-    --card: rgba(20, 27, 48, 0.90);
-    --border: rgba(125, 207, 255, 0.16);
-    --text: #e6edff;
-    --muted: #9aa5ce;
+    --bg: #090d1a;
+    --surface: rgba(18, 25, 45, 0.82);
+    --surface-2: rgba(27, 37, 66, 0.65);
+    --border: rgba(125, 207, 255, 0.14);
+    --text: #eef3ff;
+    --muted: #8f9dc4;
     --accent: #7aa2f7;
     --accent2: #bb9af7;
+    --cyan: #7dcfff;
     --ok: #9ece6a;
     --warn: #e0af68;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
   body {
     margin: 0;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: radial-gradient(circle at top right, #1b254b, var(--bg) 55%);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    background:
+      radial-gradient(600px circle at 90% -10%, rgba(122, 162, 247, 0.22), transparent 60%),
+      radial-gradient(500px circle at -10% 35%, rgba(187, 154, 247, 0.16), transparent 60%),
+      var(--bg);
     color: var(--text);
-    min-height: 100vh;
-    padding: 14px 14px 86px 14px;
+    padding: 12px 14px 92px 14px;
+    overscroll-behavior: none;
   }
   .wrap { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
   .header {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 12px 15px; background: var(--card); border: 1px solid var(--border);
-    border-radius: 16px; backdrop-filter: blur(12px);
+    padding: 12px 14px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 18px; backdrop-filter: blur(18px);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
   }
-  .brand-row { display: flex; align-items: center; gap: 10px; }
-  .brand-row img { width: 32px; height: 32px; border-radius: 9px; }
-  .brand { font-weight: 700; font-size: 17px; }
+  .brand-row { display: flex; align-items: center; gap: 11px; }
+  .brand-row img { width: 34px; height: 34px; border-radius: 10px; }
+  .brand { font-weight: 700; font-size: 16px; letter-spacing: 0.1px; }
   .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
   .pill {
-    font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 999px;
-    background: rgba(158, 206, 106, 0.15); color: var(--ok); border: 1px solid rgba(158, 206, 106, 0.35);
+    font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 999px;
+    background: rgba(158, 206, 106, 0.14); color: var(--ok); border: 1px solid rgba(158, 206, 106, 0.32);
     display: flex; align-items: center; gap: 6px;
   }
-  .pill.off { background: rgba(224, 175, 104, 0.15); color: var(--warn); border-color: rgba(224, 175, 104, 0.35); }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .pill.off { background: rgba(224, 175, 104, 0.14); color: var(--warn); border-color: rgba(224, 175, 104, 0.32); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+
   .card {
-    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
-    padding: 15px; display: flex; flex-direction: column; gap: 11px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 20px;
+    padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    backdrop-filter: blur(16px); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
   }
-  .card h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.9px; color: var(--muted); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card h2 { margin: 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+  .badge {
+    font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px;
+    background: rgba(125, 207, 255, 0.12); color: var(--cyan); border: 1px solid rgba(125, 207, 255, 0.22);
+  }
+
+  .quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .qbtn {
+    padding: 12px 6px; border-radius: 15px; border: 1px solid rgba(255,255,255,0.08);
+    background: var(--surface-2); color: var(--text); display: flex; flex-direction: column;
+    align-items: center; gap: 5px; font-size: 11px; font-weight: 600; cursor: pointer;
+    min-width: 0;
+  }
+  .qbtn .qi { font-size: 18px; line-height: 1; }
+  .qbtn:active { transform: scale(0.95); background: rgba(122, 162, 247, 0.2); }
+
   textarea, input[type="text"] {
-    width: 100%; background: rgba(10, 14, 28, 0.88); color: var(--text);
-    border: 1px solid rgba(255,255,255,0.12); border-radius: 12px; padding: 11px 12px;
+    width: 100%; background: rgba(8, 12, 24, 0.85); color: var(--text);
+    border: 1px solid rgba(255,255,255,0.10); border-radius: 14px; padding: 12px 13px;
     font-size: 15px; outline: none; font-family: inherit;
   }
-  textarea { min-height: 88px; resize: vertical; }
-  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  textarea:focus, input[type="text"]:focus { border-color: rgba(125, 207, 255, 0.55); }
+  textarea { min-height: 90px; resize: vertical; }
+
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   button, .file-label {
-    flex: 1; min-width: 104px; padding: 11px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.12);
-    background: rgba(255,255,255,0.06); color: var(--text); font-weight: 600; font-size: 14px;
-    cursor: pointer; text-align: center; transition: transform 0.08s ease;
+    flex: 1; min-width: 96px; padding: 12px 14px; border-radius: 14px;
+    border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.06);
+    color: var(--text); font-weight: 600; font-size: 14px; cursor: pointer;
+    text-align: center; transition: transform 0.08s ease, background 0.12s ease;
   }
   button:active, .file-label:active { transform: scale(0.97); }
-  .primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #0b1020; border: none; }
+  .primary {
+    background: linear-gradient(135deg, var(--cyan), var(--accent) 48%, var(--accent2));
+    color: #080d1b; border: none; font-weight: 700;
+    box-shadow: 0 6px 18px rgba(122, 162, 247, 0.25);
+  }
+
   .progress-wrap { width: 100%; height: 8px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; display: none; }
-  .progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width 0.1s linear; }
-  .media-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .track { font-size: 15px; font-weight: 700; }
-  .artist { font-size: 13px; color: var(--muted); }
+  .progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--cyan), var(--accent2)); transition: width 0.08s linear; }
+
+  .media-hero {
+    padding: 18px 16px; border-radius: 16px;
+    background: linear-gradient(135deg, rgba(122, 162, 247, 0.16), rgba(187, 154, 247, 0.12));
+    border: 1px solid rgba(125, 207, 255, 0.16);
+  }
+  .track { font-size: 17px; font-weight: 700; line-height: 1.3; }
+  .artist { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .media-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+
   .file-item {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.08);
+    padding: 11px 13px; border-radius: 14px; background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.07);
   }
   .file-name { font-size: 13px; font-weight: 600; word-break: break-all; }
-  .file-meta { font-size: 11px; color: var(--muted); }
+  .file-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
   .dl-link {
-    text-decoration: none; padding: 7px 12px; border-radius: 10px; font-size: 12px; font-weight: 700;
-    background: rgba(122, 162, 247, 0.22); color: #b7d0ff; white-space: nowrap;
+    text-decoration: none; padding: 8px 13px; border-radius: 11px; font-size: 12px; font-weight: 700;
+    background: rgba(122, 162, 247, 0.22); color: #bcd4ff; white-space: nowrap;
   }
+
+  /* Trackpad profesional */
   .touchpad {
-    width: 100%; height: 240px; border-radius: 14px;
-    background: radial-gradient(circle at center, rgba(122, 162, 247, 0.12), rgba(10, 14, 28, 0.92));
-    border: 1.5px dashed rgba(125, 207, 255, 0.30);
-    display: flex; align-items: center; justify-content: center; text-align: center;
-    color: var(--muted); font-size: 13px; user-select: none; touch-action: none;
+    position: relative; width: 100%; height: 48vh; min-height: 290px; max-height: 440px;
+    border-radius: 20px; overflow: hidden;
+    background:
+      radial-gradient(260px circle at 50% 45%, rgba(122, 162, 247, 0.14), transparent 70%),
+      linear-gradient(180deg, rgba(11, 16, 32, 0.96), rgba(15, 22, 42, 0.96));
+    border: 1.5px solid rgba(125, 207, 255, 0.24);
+    box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.45);
+    user-select: none; touch-action: none;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
   }
+  .pad-hints {
+    pointer-events: none; text-align: center; color: rgba(143, 157, 196, 0.52);
+    font-size: 12px; line-height: 1.7; padding: 0 18px;
+  }
+  .pad-badge {
+    position: absolute; top: 12px; right: 12px; pointer-events: none;
+    font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px;
+    background: rgba(122, 162, 247, 0.22); color: var(--cyan);
+    opacity: 0; transition: opacity 0.18s ease;
+  }
+  .pad-badge.show { opacity: 1; }
+  .pad-ripple {
+    position: absolute; width: 42px; height: 42px; margin: -21px 0 0 -21px;
+    border-radius: 50%; pointer-events: none;
+    border: 2px solid var(--cyan); background: rgba(125, 207, 255, 0.22);
+    transform: scale(0.3); opacity: 0.9; transition: transform 0.25s ease-out, opacity 0.25s ease-out;
+  }
+  .pad-clicks { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+  .pad-btn { padding: 14px 10px; border-radius: 14px; font-size: 13px; background: var(--surface-2); }
+  .pad-settings {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    font-size: 12px; color: var(--muted); padding-top: 2px;
+  }
+  .pad-settings input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .chk { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--text); font-size: 12px; }
+
   .tabbar {
-    position: fixed; left: 0; right: 0; bottom: 0;
-    background: rgba(12, 17, 34, 0.94); backdrop-filter: blur(16px);
-    border-top: 1px solid var(--border);
-    display: flex; justify-content: space-around; padding: 8px 6px 12px 6px; z-index: 40;
+    position: fixed; left: 12px; right: 12px; bottom: 12px; max-width: 520px; margin: 0 auto;
+    background: rgba(13, 19, 36, 0.92); backdrop-filter: blur(20px);
+    border: 1px solid var(--border); border-radius: 20px;
+    display: flex; justify-content: space-around; padding: 6px; z-index: 40;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   }
   .tab-btn {
     flex: 1; background: none; border: none; color: var(--muted); font-size: 11px;
-    display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px;
-    min-width: 0; font-weight: 600;
+    display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 4px;
+    min-width: 0; font-weight: 600; border-radius: 14px;
   }
   .tab-btn .ico { font-size: 18px; line-height: 1; }
-  .tab-btn.active { color: #9ec5ff; }
+  .tab-btn.active { color: #dce8ff; background: rgba(122, 162, 247, 0.18); }
+
   .toast {
-    position: fixed; bottom: 76px; left: 50%; transform: translateX(-50%);
-    background: #1a2342; border: 1px solid var(--accent); color: var(--text);
-    padding: 9px 15px; border-radius: 999px; font-size: 13px; display: none; z-index: 60; white-space: nowrap;
+    position: fixed; bottom: 86px; left: 50%; transform: translateX(-50%);
+    background: rgba(20, 28, 54, 0.96); border: 1px solid rgba(125, 207, 255, 0.45); color: var(--text);
+    padding: 9px 16px; border-radius: 999px; font-size: 13px; display: none; z-index: 60;
+    white-space: nowrap; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   }
   .hidden { display: none !important; }
   input[type="file"] { display: none; }
@@ -154,7 +229,7 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
   </div>
 
   <div class="card hidden" id="pair-card">
-    <h2>Emparejar teléfono</h2>
+    <div class="card-head"><h2>Emparejar teléfono</h2><span class="badge">Wi-Fi local</span></div>
     <div class="sub">Abre <b>Maca Connect</b> en tu PC (o ejecuta <b>maca-connect pair</b>) e introduce el PIN de 6 dígitos.</div>
     <input type="text" id="pin-input" placeholder="PIN de 6 dígitos" inputmode="numeric">
     <input type="text" id="dev-name" placeholder="Nombre de este teléfono">
@@ -165,33 +240,42 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
     <!-- TAB: INICIO -->
     <div class="tab-pane" id="tab-home" style="display:flex;flex-direction:column;gap:12px;">
       <div class="card">
-        <h2>Portapapeles instantáneo</h2>
-        <textarea id="clip-box" placeholder="Escribe o pega texto para copiarlo en tu PC..."></textarea>
+        <div class="card-head"><h2>Acciones rápidas</h2><span class="badge">Instantáneo</span></div>
+        <div class="quick-grid">
+          <button class="qbtn" onclick="mediaCmd('play-pause')"><span class="qi">⏯</span>Play</button>
+          <button class="qbtn" onclick="mediaCmd('vol-down')"><span class="qi">🔉</span>Vol -</button>
+          <button class="qbtn" onclick="mediaCmd('vol-up')"><span class="qi">🔊</span>Vol +</button>
+          <button class="qbtn" onclick="mediaCmd('vol-mute')"><span class="qi">🔇</span>Mute</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Portapapeles</h2></div>
+        <textarea id="clip-box" placeholder="Escribe o pega texto para enviarlo al portapapeles de tu PC..."></textarea>
         <div class="row">
           <button class="primary" onclick="sendClipboard()">Enviar al PC</button>
           <button onclick="pullClipboard()">Traer del PC</button>
         </div>
       </div>
       <div class="card">
-        <h2>Enviar notificación al PC</h2>
+        <div class="card-head"><h2>Aviso al escritorio</h2></div>
         <input type="text" id="notif-text" placeholder="Mensaje o enlace rápido para mostrar en pantalla...">
-        <button onclick="sendNotify()">Mostrar aviso en escritorio</button>
+        <button onclick="sendNotify()">Enviar notificación</button>
       </div>
     </div>
 
     <!-- TAB: ARCHIVOS -->
     <div class="tab-pane hidden" id="tab-files" style="display:flex;flex-direction:column;gap:12px;">
       <div class="card">
-        <h2>Enviar archivo al PC</h2>
+        <div class="card-head"><h2>Enviar al PC</h2><span class="badge">SHA-256</span></div>
         <label class="file-label primary">
           Elegir foto, video o documento
           <input type="file" id="file-input" onchange="uploadFile(this)">
         </label>
         <div class="progress-wrap" id="prog-wrap"><div class="progress-fill" id="prog-fill"></div></div>
-        <div class="sub" id="upload-status">Se guardan automáticamente en Descargas/MacaConnect.</div>
+        <div class="sub" id="upload-status">Se guardan en Descargas/MacaConnect.</div>
       </div>
       <div class="card">
-        <h2>Archivos enviados desde el PC</h2>
+        <div class="card-head"><h2>Compartidos desde tu PC</h2></div>
         <div id="shared-list"></div>
       </div>
     </div>
@@ -199,8 +283,8 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
     <!-- TAB: MEDIA -->
     <div class="tab-pane hidden" id="tab-media" style="display:flex;flex-direction:column;gap:12px;">
       <div class="card">
-        <h2>Reproducción en tu PC</h2>
-        <div>
+        <div class="card-head"><h2>Reproducción en vivo</h2></div>
+        <div class="media-hero">
           <div class="track" id="media-title">Sin reproducción activa</div>
           <div class="artist" id="media-artist">—</div>
         </div>
@@ -215,18 +299,29 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
       </div>
     </div>
 
-    <!-- TAB: MOUSE / TRACKPAD -->
-    <div class="tab-pane hidden" id="tab-mouse" style="display:flex;flex-direction:column;gap:12px;">
-      <div class="card">
-        <h2>Trackpad remoto en vivo</h2>
-        <div class="touchpad" id="touchpad">Desliza aquí para mover el cursor<br>Toca rápido para clic izquierdo</div>
-        <div class="row">
-          <button class="primary" onclick="mouseClick('left')">Clic izq.</button>
-          <button onclick="mouseClick('right')">Clic der.</button>
+    <!-- TAB: TRACKPAD MULTITÁCTIL -->
+    <div class="tab-pane hidden" id="tab-mouse" style="display:flex;flex-direction:column;gap:10px;">
+      <div class="card" style="padding:13px;">
+        <div class="card-head">
+          <h2>Trackpad multitáctil</h2>
+          <span class="badge" id="sens-label">1.6x</span>
         </div>
-        <div class="row">
-          <button onclick="mouseClick('scroll_up')">⬆ Subir</button>
-          <button onclick="mouseClick('scroll_down')">⬇ Bajar</button>
+        <div class="touchpad" id="touchpad">
+          <div class="pad-badge" id="pad-badge">Listo</div>
+          <div class="pad-hints">
+            <b>1 dedo</b> mover · <b>1 toque</b> clic izquierdo<br>
+            <b>Doble toque + arrastrar</b> mover ventanas<br>
+            <b>2 dedos toque</b> clic derecho · <b>2 dedos deslizar</b> scroll
+          </div>
+        </div>
+        <div class="pad-clicks">
+          <button class="pad-btn" onclick="mouseClick('left')">Clic izquierdo</button>
+          <button class="pad-btn" onclick="mouseClick('right')">Clic derecho</button>
+        </div>
+        <div class="pad-settings">
+          <span>Velocidad</span>
+          <input type="range" id="sens-range" min="0.8" max="3.0" step="0.1" value="1.6">
+          <label class="chk"><input type="checkbox" id="nat-scroll" checked> Natural</label>
         </div>
       </div>
     </div>
@@ -234,10 +329,10 @@ pub const MOBILE_HTML: &str = r##"<!DOCTYPE html>
 </div>
 
 <nav class="tabbar hidden" id="tabbar">
-  <button class="tab-btn active" data-tab="home" onclick="switchTab('home', this)"><span class="ico">📋</span>Inicio</button>
+  <button class="tab-btn active" data-tab="home" onclick="switchTab('home', this)"><span class="ico">⚡</span>Inicio</button>
   <button class="tab-btn" data-tab="files" onclick="switchTab('files', this)"><span class="ico">📁</span>Archivos</button>
   <button class="tab-btn" data-tab="media" onclick="switchTab('media', this)"><span class="ico">🎵</span>Media</button>
-  <button class="tab-btn" data-tab="mouse" onclick="switchTab('mouse', this)"><span class="ico">🖱️</span>Mouse</button>
+  <button class="tab-btn" data-tab="mouse" onclick="switchTab('mouse', this)"><span class="ico">🖱️</span>Trackpad</button>
 </nav>
 <div class="toast" id="toast"></div>
 
@@ -252,7 +347,7 @@ function toast(msg) {
   el.textContent = msg;
   el.style.display = "block";
   clearTimeout(window._t);
-  window._t = setTimeout(() => { el.style.display = "none"; }, 2600);
+  window._t = setTimeout(() => { el.style.display = "none"; }, 2500);
 }
 
 function switchTab(id, btn) {
@@ -303,7 +398,7 @@ function showAppMode(hostName) {
   document.getElementById("pair-card").classList.add("hidden");
   document.getElementById("app-body").classList.remove("hidden");
   document.getElementById("tabbar").classList.remove("hidden");
-  document.getElementById("host-sub").textContent = "Enlazado con " + hostName;
+  document.getElementById("host-sub").textContent = "Conectado a " + hostName;
 }
 
 function connectWs() {
@@ -327,7 +422,7 @@ function connectWs() {
   ws.onclose = () => {
     setConnPill(false, "Reconectando");
     clearTimeout(wsReconnectTimer);
-    if (token) wsReconnectTimer = setTimeout(connectWs, 2500);
+    if (token) wsReconnectTimer = setTimeout(connectWs, 2000);
   };
 }
 
@@ -447,7 +542,7 @@ async function refreshFiles() {
   list.innerHTML = "";
   const outgoing = files.filter(f => f.direction === "shared");
   if (!outgoing.length) {
-    list.innerHTML = '<div class="sub">Envía archivos desde tu PC con <b>maca-connect send &lt;archivo&gt;</b> para verlos aquí al instante.</div>';
+    list.innerHTML = '<div class="sub">Usa <b>maca-connect send &lt;archivo&gt;</b> en tu PC para enviarlo aquí al instante.</div>';
     return;
   }
   for (const f of outgoing) {
@@ -499,51 +594,178 @@ async function sendNotify() {
   }
 }
 
-// Trackpad táctil con acumulación suave por WebSocket
+// Trackpad multitáctil nativo: 1 dedo + aceleración, doble toque arrastrar, 2 dedos clic derecho y scroll
 (function initTouchpad() {
   const pad = document.getElementById("touchpad");
-  let lastX = 0, lastY = 0, moved = false, startAt = 0;
-  let accX = 0, accY = 0, lastFlush = 0;
+  const badge = document.getElementById("pad-badge");
+  const sensRange = document.getElementById("sens-range");
+  const sensLabel = document.getElementById("sens-label");
+  const natCheck = document.getElementById("nat-scroll");
 
-  function flushMove(force) {
-    const now = performance.now();
-    if (!force && now - lastFlush < 24) return;
-    const dx = Math.round(accX);
-    const dy = Math.round(accY);
+  let sens = parseFloat(localStorage.getItem("mc_sens") || "1.6");
+  let naturalScroll = localStorage.getItem("mc_nat") !== "0";
+  sensRange.value = sens;
+  sensLabel.textContent = sens.toFixed(1) + "x";
+  natCheck.checked = naturalScroll;
+
+  sensRange.addEventListener("input", () => {
+    sens = parseFloat(sensRange.value);
+    sensLabel.textContent = sens.toFixed(1) + "x";
+    localStorage.setItem("mc_sens", String(sens));
+  });
+  natCheck.addEventListener("change", () => {
+    naturalScroll = natCheck.checked;
+    localStorage.setItem("mc_nat", naturalScroll ? "1" : "0");
+  });
+
+  let badgeTimer = null;
+  function showBadge(txt, sticky) {
+    badge.textContent = txt;
+    badge.classList.add("show");
+    clearTimeout(badgeTimer);
+    if (!sticky) badgeTimer = setTimeout(() => badge.classList.remove("show"), 900);
+  }
+
+  function spawnRipple(clientX, clientY) {
+    const r = pad.getBoundingClientRect();
+    const dot = document.createElement("div");
+    dot.className = "pad-ripple";
+    dot.style.left = (clientX - r.left) + "px";
+    dot.style.top = (clientY - r.top) + "px";
+    pad.appendChild(dot);
+    requestAnimationFrame(() => {
+      dot.style.transform = "scale(1.6)";
+      dot.style.opacity = "0";
+    });
+    setTimeout(() => dot.remove(), 260);
+  }
+
+  let mode = "idle"; // idle | one | two | drag
+  let maxTouches = 0;
+  let lastX = 0, lastY = 0, totalMove = 0, startAt = 0, lastTapAt = 0;
+  let twoX = 0, twoY = 0, twoMove = 0, twoStartAt = 0;
+  let accX = 0, accY = 0, rafId = 0;
+  let scrollAccX = 0, scrollAccY = 0;
+  let lastTapClientX = 0, lastTapClientY = 0;
+
+  function flushMove() {
+    rafId = 0;
+    const dx = Math.trunc(accX);
+    const dy = Math.trunc(accY);
     if (dx !== 0 || dy !== 0) {
       wsSend({ type: "move", dx, dy });
       accX -= dx;
       accY -= dy;
-      lastFlush = now;
     }
   }
 
-  pad.addEventListener("touchstart", (e) => {
-    if (e.touches.length !== 1) return;
-    const t = e.touches[0];
-    lastX = t.clientX; lastY = t.clientY;
-    moved = false; startAt = performance.now();
-    accX = 0; accY = 0;
-  }, { passive: true });
+  function scheduleMove() {
+    if (!rafId) rafId = requestAnimationFrame(flushMove);
+  }
 
-  pad.addEventListener("touchmove", (e) => {
-    if (e.touches.length !== 1) return;
+  function midPoint(touches) {
+    return {
+      x: (touches[0].clientX + touches[1].clientX) * 0.5,
+      y: (touches[0].clientY + touches[1].clientY) * 0.5
+    };
+  }
+
+  pad.addEventListener("touchstart", (e) => {
     e.preventDefault();
-    const t = e.touches[0];
-    const dx = (t.clientX - lastX) * 1.75;
-    const dy = (t.clientY - lastY) * 1.75;
-    lastX = t.clientX; lastY = t.clientY;
-    if (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) moved = true;
-    accX += dx; accY += dy;
-    flushMove(false);
+    const n = e.touches.length;
+    maxTouches = Math.max(maxTouches, n);
+    const now = performance.now();
+
+    if (n === 1 && mode === "idle") {
+      const t = e.touches[0];
+      lastX = t.clientX; lastY = t.clientY;
+      lastTapClientX = t.clientX; lastTapClientY = t.clientY;
+      totalMove = 0; startAt = now; accX = 0; accY = 0;
+      if (now - lastTapAt < 240) {
+        mode = "drag";
+        wsSend({ type: "button_down", button: "left" });
+        showBadge("Arrastrando...", true);
+      } else {
+        mode = "one";
+      }
+    } else if (n === 2) {
+      if (mode === "drag") {
+        wsSend({ type: "button_up", button: "left" });
+      }
+      mode = "two";
+      const m = midPoint(e.touches);
+      twoX = m.x; twoY = m.y;
+      twoMove = 0; twoStartAt = now;
+      scrollAccX = 0; scrollAccY = 0;
+    }
   }, { passive: false });
 
-  pad.addEventListener("touchend", () => {
-    flushMove(true);
-    if (!moved && performance.now() - startAt < 230) {
-      mouseClick("left");
+  pad.addEventListener("touchmove", (e) => {
+    e.preventDefault();
+    if ((mode === "one" || mode === "drag") && e.touches.length === 1 && maxTouches === 1) {
+      const t = e.touches[0];
+      const rdx = t.clientX - lastX;
+      const rdy = t.clientY - lastY;
+      lastX = t.clientX; lastY = t.clientY;
+      const speed = Math.hypot(rdx, rdy);
+      totalMove += speed;
+      // Curva de aceleración tipo trackpad real
+      const gain = sens * (0.72 + Math.min(2.3, speed * 0.085));
+      accX += rdx * gain;
+      accY += rdy * gain;
+      scheduleMove();
+    } else if (mode === "two" && e.touches.length === 2) {
+      const m = midPoint(e.touches);
+      const dx = m.x - twoX;
+      const dy = m.y - twoY;
+      twoX = m.x; twoY = m.y;
+      twoMove += Math.hypot(dx, dy);
+
+      const dir = naturalScroll ? -1 : 1;
+      scrollAccX += dx * dir;
+      scrollAccY += dy * dir;
+
+      const STEP = 14;
+      const sx = Math.trunc(scrollAccX / STEP);
+      const sy = Math.trunc(scrollAccY / STEP);
+      if (sx !== 0 || sy !== 0) {
+        scrollAccX -= sx * STEP;
+        scrollAccY -= sy * STEP;
+        wsSend({ type: "scroll", dx: sx, dy: sy });
+        showBadge("Scroll", false);
+      }
     }
-  }, { passive: true });
+  }, { passive: false });
+
+  function finishTouch(e) {
+    e.preventDefault();
+    if (e.touches.length > 0) return;
+
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      flushMove();
+    }
+    const now = performance.now();
+    if (mode === "drag") {
+      wsSend({ type: "button_up", button: "left" });
+      showBadge("Soltado", false);
+    } else if (maxTouches === 2 && twoMove < 18 && (now - twoStartAt) < 280) {
+      wsSend({ type: "click", button: "right" });
+      spawnRipple(twoX, twoY);
+      showBadge("Clic derecho", false);
+    } else if (maxTouches === 1 && totalMove < 10 && (now - startAt) < 230) {
+      wsSend({ type: "click", button: "left" });
+      spawnRipple(lastTapClientX, lastTapClientY);
+      showBadge("Clic izquierdo", false);
+      lastTapAt = now;
+    }
+
+    mode = "idle";
+    maxTouches = 0;
+  }
+
+  pad.addEventListener("touchend", finishTouch, { passive: false });
+  pad.addEventListener("touchcancel", finishTouch, { passive: false });
 })();
 
 (async function init() {

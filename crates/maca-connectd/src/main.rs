@@ -1,3 +1,4 @@
+mod input;
 mod web_ui;
 
 use axum::{
@@ -10,6 +11,7 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
+use input::InputEngine;
 use maca_connect_proto::{
     hex_encode, sanitize_filename, ClipboardPayload, FileEntry, MediaActionRequest, MediaStatus,
     NotifyRequest, PairExchangeRequest, PairExchangeResponse, PairTicket, PairedDevice,
@@ -59,6 +61,7 @@ struct AppState {
     data: RwLock<PersistedState>,
     pending_pair: RwLock<Option<PendingPair>>,
     events_tx: broadcast::Sender<String>,
+    input: InputEngine,
 }
 
 #[derive(Deserialize)]
@@ -260,35 +263,6 @@ fn exec_media_action(action: &str) -> bool {
         }
         _ => false,
     }
-}
-
-fn exec_mouse_move(dx: i32, dy: i32) {
-    let cdx = dx.clamp(-240, 240);
-    let cdy = dy.clamp(-240, 240);
-    if cdx == 0 && cdy == 0 {
-        return;
-    }
-    let _ = desktop_env_cmd("xdotool")
-        .args(["mousemove_relative", "--", &cdx.to_string(), &cdy.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-fn exec_mouse_click(button: &str) {
-    let code = match button {
-        "left" => "1",
-        "middle" => "2",
-        "right" => "3",
-        "scroll_up" => "4",
-        "scroll_down" => "5",
-        _ => return,
-    };
-    let _ = desktop_env_cmd("xdotool")
-        .args(["click", code])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
 }
 
 fn extract_token(headers: &HeaderMap, q_token: Option<&str>) -> Option<String> {
@@ -496,8 +470,11 @@ async fn handle_ws(mut socket: WebSocket, state: Arc<AppState>, allow_commands: 
                         }
                         if let Ok(cmd) = serde_json::from_str::<WsClientCommand>(txt.as_str()) {
                             match cmd {
-                                WsClientCommand::Move { dx, dy } => exec_mouse_move(dx, dy),
-                                WsClientCommand::Click { button } => exec_mouse_click(&button),
+                                WsClientCommand::Move { dx, dy } => state.input.move_rel(dx, dy),
+                                WsClientCommand::Click { button } => state.input.click(&button),
+                                WsClientCommand::ButtonDown { button } => state.input.button_down(&button),
+                                WsClientCommand::ButtonUp { button } => state.input.button_up(&button),
+                                WsClientCommand::Scroll { dx, dy } => state.input.scroll(dx, dy),
                                 WsClientCommand::Media { action } => {
                                     if exec_media_action(&action) {
                                         let m = read_media_status();
@@ -838,6 +815,7 @@ async fn main() {
     let _mdns = start_mdns(&host_name, port);
     let mdns_active = _mdns.is_some();
     let (events_tx, _) = broadcast::channel::<String>(64);
+    let input = InputEngine::spawn();
 
     let state = Arc::new(AppState {
         port,
@@ -848,6 +826,7 @@ async fn main() {
         data: RwLock::new(persisted),
         pending_pair: RwLock::new(None),
         events_tx,
+        input,
     });
 
     let app = Router::new()
@@ -876,7 +855,7 @@ async fn main() {
         .await
         .expect("No se pudo abrir el puerto de maca-connectd");
     println!(
-        "maca-connectd v{} activo en http://{}:{} (equipo: {}, mDNS: {})",
+        "maca-connectd v{} activo en http://{}:{} (equipo: {}, mDNS: {}, XTest nativo)",
         env!("CARGO_PKG_VERSION"),
         detect_lan_ip(),
         port,

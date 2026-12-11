@@ -13,3 +13,4 @@ getrandom = "0.2"
 sha2 = "0.10"
 qrcode = "0.14"
 mdns-sd = "0.13"
+x11rb = { version = "0.13", features = ["xtest"] }

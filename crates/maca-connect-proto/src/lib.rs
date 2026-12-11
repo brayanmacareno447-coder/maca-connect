@@ -129,6 +129,9 @@ pub enum WsEvent {
 pub enum WsClientCommand {
     Move { dx: i32, dy: i32 },
     Click { button: String },
+    ButtonDown { button: String },
+    ButtonUp { button: String },
+    Scroll { dx: i32, dy: i32 },
     Media { action: String },
     Ping,
 }
