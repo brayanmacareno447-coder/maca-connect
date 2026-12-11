@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const DEFAULT_PORT: u16 = 47291;
+pub const MDNS_SERVICE_TYPE: &str = "_maca-connect._tcp.local.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PairedDevice {
@@ -26,6 +27,8 @@ pub struct PairTicket {
     pub host: String,
     pub port: u16,
     pub expires_in_secs: u64,
+    #[serde(default)]
+    pub qr_svg: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,6 +51,7 @@ pub struct StatusResponse {
     pub host_name: String,
     pub lan_ip: String,
     pub port: u16,
+    pub mdns_active: bool,
     pub paired_count: usize,
     pub devices: Vec<PublicDevice>,
     pub incoming_dir: String,
@@ -95,6 +99,38 @@ pub struct UploadResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ShareFileRequest {
     pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WsEvent {
+    Paired {
+        device_id: String,
+        device_name: String,
+        paired_count: usize,
+    },
+    DeviceRevoked {
+        device_id: String,
+        paired_count: usize,
+    },
+    FilesUpdated,
+    ClipboardUpdated {
+        preview: String,
+    },
+    MediaUpdated {
+        status: String,
+        title: String,
+        artist: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum WsClientCommand {
+    Move { dx: i32, dy: i32 },
+    Click { button: String },
+    Media { action: String },
+    Ping,
 }
 
 pub fn hex_encode(bytes: &[u8]) -> String {

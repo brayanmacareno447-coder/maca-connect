@@ -1,7 +1,10 @@
 mod web_ui;
 
 use axum::{
-    extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Query, State},
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        ConnectInfo, DefaultBodyLimit, Multipart, Path, Query, State,
+    },
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{Html, IntoResponse},
     routing::{delete, get, post},
@@ -10,8 +13,11 @@ use axum::{
 use maca_connect_proto::{
     hex_encode, sanitize_filename, ClipboardPayload, FileEntry, MediaActionRequest, MediaStatus,
     NotifyRequest, PairExchangeRequest, PairExchangeResponse, PairTicket, PairedDevice,
-    PublicDevice, ShareFileRequest, StatusResponse, UploadResponse, DEFAULT_PORT,
+    PublicDevice, ShareFileRequest, StatusResponse, UploadResponse, WsClientCommand, WsEvent,
+    DEFAULT_PORT, MDNS_SERVICE_TYPE,
 };
+use mdns_sd::{ServiceDaemon, ServiceInfo};
+use qrcode::{Color as QrColor, QrCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -25,7 +31,11 @@ use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tokio::{io::AsyncWriteExt, net::TcpListener, sync::RwLock};
+use tokio::{
+    io::AsyncWriteExt,
+    net::TcpListener,
+    sync::{broadcast, RwLock},
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct PersistedState {
@@ -43,10 +53,12 @@ struct PendingPair {
 struct AppState {
     port: u16,
     host_name: String,
+    mdns_active: bool,
     state_path: PathBuf,
     incoming_dir: PathBuf,
     data: RwLock<PersistedState>,
     pending_pair: RwLock<Option<PendingPair>>,
+    events_tx: broadcast::Sender<String>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +84,57 @@ fn random_pin_6() -> String {
     let _ = getrandom::getrandom(&mut buf);
     let num = u32::from_le_bytes(buf) % 1_000_000;
     format!("{:06}", num)
+}
+
+fn build_qr_svg(data: &str) -> String {
+    let Ok(code) = QrCode::new(data.as_bytes()) else {
+        return String::new();
+    };
+    let w = code.width();
+    let quiet = 3usize;
+    let total = w + quiet * 2;
+    let mut svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {0} {0}\" width=\"260\" height=\"260\" shape-rendering=\"crispEdges\">\
+         <rect width=\"{0}\" height=\"{0}\" rx=\"2\" fill=\"#ffffff\"/>",
+        total
+    );
+    let colors = code.to_colors();
+    for y in 0..w {
+        for x in 0..w {
+            if matches!(colors[y * w + x], QrColor::Dark) {
+                svg.push_str(&format!(
+                    "<rect x=\"{}\" y=\"{}\" width=\"1\" height=\"1\" fill=\"#0b1020\"/>",
+                    x + quiet,
+                    y + quiet
+                ));
+            }
+        }
+    }
+    svg.push_str("</svg>");
+    svg
+}
+
+fn start_mdns(host_name: &str, port: u16) -> Option<ServiceDaemon> {
+    let mdns = ServiceDaemon::new().ok()?;
+    let label: String = host_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    let host_label = if label.is_empty() {
+        "maca-os".to_string()
+    } else {
+        label.to_lowercase()
+    };
+    let mdns_host = format!("{}.local.", host_label);
+    let props = HashMap::from([
+        ("version".to_string(), env!("CARGO_PKG_VERSION").to_string()),
+        ("host".to_string(), host_name.to_string()),
+    ]);
+    let info = ServiceInfo::new(MDNS_SERVICE_TYPE, host_name, &mdns_host, "", port, props)
+        .ok()?
+        .enable_addr_auto();
+    mdns.register(info).ok()?;
+    Some(mdns)
 }
 
 fn detect_lan_ip() -> String {
@@ -147,6 +210,87 @@ fn send_desktop_notify(title: &str, body: &str) {
         .spawn();
 }
 
+fn broadcast_event(state: &AppState, ev: &WsEvent) {
+    if let Ok(json) = serde_json::to_string(ev) {
+        let _ = state.events_tx.send(json);
+    }
+}
+
+fn read_media_status() -> MediaStatus {
+    let run_pc = |args: &[&str]| -> String {
+        Command::new("playerctl")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
+    MediaStatus {
+        status: run_pc(&["status"]),
+        title: run_pc(&["metadata", "xesam:title"]),
+        artist: run_pc(&["metadata", "xesam:artist"]),
+    }
+}
+
+fn exec_media_action(action: &str) -> bool {
+    match action {
+        "play-pause" | "next" | "previous" => {
+            let _ = Command::new("playerctl").arg(action).status();
+            true
+        }
+        "vol-up" => {
+            let _ = Command::new("pactl")
+                .args(["set-sink-volume", "@DEFAULT_SINK@", "+5%"])
+                .status();
+            true
+        }
+        "vol-down" => {
+            let _ = Command::new("pactl")
+                .args(["set-sink-volume", "@DEFAULT_SINK@", "-5%"])
+                .status();
+            true
+        }
+        "vol-mute" => {
+            let _ = Command::new("pactl")
+                .args(["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+                .status();
+            true
+        }
+        _ => false,
+    }
+}
+
+fn exec_mouse_move(dx: i32, dy: i32) {
+    let cdx = dx.clamp(-240, 240);
+    let cdy = dy.clamp(-240, 240);
+    if cdx == 0 && cdy == 0 {
+        return;
+    }
+    let _ = desktop_env_cmd("xdotool")
+        .args(["mousemove_relative", "--", &cdx.to_string(), &cdy.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+fn exec_mouse_click(button: &str) {
+    let code = match button {
+        "left" => "1",
+        "middle" => "2",
+        "right" => "3",
+        "scroll_up" => "4",
+        "scroll_down" => "5",
+        _ => return,
+    };
+    let _ = desktop_env_cmd("xdotool")
+        .args(["click", code])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 fn extract_token(headers: &HeaderMap, q_token: Option<&str>) -> Option<String> {
     if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
         if let Some(tok) = auth.strip_prefix("Bearer ") {
@@ -187,6 +331,7 @@ fn build_status(state: &AppState, data: &PersistedState) -> StatusResponse {
         host_name: state.host_name.clone(),
         lan_ip: detect_lan_ip(),
         port: state.port,
+        mdns_active: state.mdns_active,
         paired_count: data.devices.len(),
         devices,
         incoming_dir: state.incoming_dir.to_string_lossy().to_string(),
@@ -196,6 +341,20 @@ fn build_status(state: &AppState, data: &PersistedState) -> StatusResponse {
 
 async fn index_html() -> Html<&'static str> {
     Html(web_ui::MOBILE_HTML)
+}
+
+async fn pwa_manifest() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "application/manifest+json; charset=utf-8")],
+        web_ui::PWA_MANIFEST,
+    )
+}
+
+async fn app_icon_svg() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")],
+        web_ui::APP_ICON_SVG,
+    )
 }
 
 async fn local_status(
@@ -217,6 +376,7 @@ async fn local_create_pair(
     let ttl = 300u64;
     let host = detect_lan_ip();
     let url = format!("http://{}:{}/?pair={}", host, state.port, code);
+    let qr_svg = build_qr_svg(&url);
 
     let mut guard = state.pending_pair.write().await;
     *guard = Some(PendingPair {
@@ -232,6 +392,7 @@ async fn local_create_pair(
         host,
         port: state.port,
         expires_in_secs: ttl,
+        qr_svg,
     }))
 }
 
@@ -247,7 +408,17 @@ async fn local_revoke_device(
     if data.devices.len() == before {
         return Err((StatusCode::NOT_FOUND, "Dispositivo no encontrado".to_string()));
     }
+    let count = data.devices.len();
     save_state(&state.state_path, &data).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    drop(data);
+
+    broadcast_event(
+        &state,
+        &WsEvent::DeviceRevoked {
+            device_id: id,
+            paired_count: count,
+        },
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -258,7 +429,8 @@ async fn local_share_file(
 ) -> Result<Json<FileEntry>, (StatusCode, String)> {
     require_loopback(addr)?;
     let src = PathBuf::from(&req.path);
-    let meta = fs::metadata(&src).map_err(|e| (StatusCode::BAD_REQUEST, format!("Archivo inválido: {}", e)))?;
+    let meta = fs::metadata(&src)
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("Archivo inválido: {}", e)))?;
     if !meta.is_file() {
         return Err((StatusCode::BAD_REQUEST, "La ruta no es un archivo regular".to_string()));
     }
@@ -270,12 +442,84 @@ async fn local_share_file(
     data.shared_files
         .insert(clean_name.clone(), abs.to_string_lossy().to_string());
     save_state(&state.state_path, &data).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    drop(data);
 
+    broadcast_event(&state, &WsEvent::FilesUpdated);
     Ok(Json(FileEntry {
         name: clean_name,
         size_bytes: meta.len(),
         direction: "shared".to_string(),
     }))
+}
+
+async fn local_ws(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+    ws: WebSocketUpgrade,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    require_loopback(addr)?;
+    Ok(ws.on_upgrade(move |socket| handle_ws(socket, state, false)))
+}
+
+async fn api_ws(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+    ws: WebSocketUpgrade,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_authorized(&state, &headers, q.token.as_deref()).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(ws.on_upgrade(move |socket| handle_ws(socket, state, true)))
+}
+
+async fn handle_ws(mut socket: WebSocket, state: Arc<AppState>, allow_commands: bool) {
+    let mut rx = state.events_tx.subscribe();
+    loop {
+        tokio::select! {
+            ev = rx.recv() => {
+                match ev {
+                    Ok(msg) => {
+                        if socket.send(Message::text(msg)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Text(txt))) => {
+                        if !allow_commands {
+                            continue;
+                        }
+                        if let Ok(cmd) = serde_json::from_str::<WsClientCommand>(txt.as_str()) {
+                            match cmd {
+                                WsClientCommand::Move { dx, dy } => exec_mouse_move(dx, dy),
+                                WsClientCommand::Click { button } => exec_mouse_click(&button),
+                                WsClientCommand::Media { action } => {
+                                    if exec_media_action(&action) {
+                                        let m = read_media_status();
+                                        broadcast_event(&state, &WsEvent::MediaUpdated {
+                                            status: m.status,
+                                            title: m.title,
+                                            artist: m.artist,
+                                        });
+                                    }
+                                }
+                                WsClientCommand::Ping => {
+                                    let _ = socket.send(Message::text("{\"type\":\"pong\"}")).await;
+                                }
+                            }
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None => break,
+                    _ => {}
+                }
+            }
+        }
+    }
 }
 
 async fn api_pair_exchange(
@@ -286,7 +530,7 @@ async fn api_pair_exchange(
     let Some(ticket) = pending.as_ref() else {
         return Err((
             StatusCode::BAD_REQUEST,
-            "No hay un emparejamiento activo. Ejecuta 'maca-connect pair' en tu PC.".to_string(),
+            "No hay un emparejamiento activo. Abre Maca Connect en tu PC.".to_string(),
         ));
     };
     if now_unix() > ticket.expires_at {
@@ -319,9 +563,19 @@ async fn api_pair_exchange(
 
     let mut data = state.data.write().await;
     data.devices.push(dev.clone());
+    let count = data.devices.len();
     save_state(&state.state_path, &data).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    drop(data);
 
     send_desktop_notify("Dispositivo enlazado", &format!("{} se conectó a Maca OS", dev.name));
+    broadcast_event(
+        &state,
+        &WsEvent::Paired {
+            device_id: dev.id.clone(),
+            device_name: dev.name.clone(),
+            paired_count: count,
+        },
+    );
 
     Ok(Json(PairExchangeResponse {
         device_id: dev.id,
@@ -378,6 +632,12 @@ async fn api_set_clipboard(
         let _ = stdin.write_all(payload.text.as_bytes());
     }
     let _ = child.wait();
+    broadcast_event(
+        &state,
+        &WsEvent::ClipboardUpdated {
+            preview: payload.text.chars().take(60).collect(),
+        },
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -388,21 +648,7 @@ async fn api_get_media(
     if !is_authorized(&state, &headers, None).await {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let run_pc = |args: &[&str]| -> String {
-        Command::new("playerctl")
-            .args(args)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default()
-    };
-    Ok(Json(MediaStatus {
-        status: run_pc(&["status"]),
-        title: run_pc(&["metadata", "xesam:title"]),
-        artist: run_pc(&["metadata", "xesam:artist"]),
-    }))
+    Ok(Json(read_media_status()))
 }
 
 async fn api_media_action(
@@ -413,27 +659,18 @@ async fn api_media_action(
     if !is_authorized(&state, &headers, None).await {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    match req.action.as_str() {
-        "play-pause" | "next" | "previous" => {
-            let _ = Command::new("playerctl").arg(&req.action).status();
-        }
-        "vol-up" => {
-            let _ = Command::new("pactl")
-                .args(["set-sink-volume", "@DEFAULT_SINK@", "+5%"])
-                .status();
-        }
-        "vol-down" => {
-            let _ = Command::new("pactl")
-                .args(["set-sink-volume", "@DEFAULT_SINK@", "-5%"])
-                .status();
-        }
-        "vol-mute" => {
-            let _ = Command::new("pactl")
-                .args(["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
-                .status();
-        }
-        _ => return Err(StatusCode::BAD_REQUEST),
+    if !exec_media_action(&req.action) {
+        return Err(StatusCode::BAD_REQUEST);
     }
+    let m = read_media_status();
+    broadcast_event(
+        &state,
+        &WsEvent::MediaUpdated {
+            status: m.status,
+            title: m.title,
+            artist: m.artist,
+        },
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -548,6 +785,7 @@ async fn api_upload_file(
             "Archivo recibido",
             &format!("{} ({} KB) en Descargas/MacaConnect", saved_as, (total / 1024).max(1)),
         );
+        broadcast_event(&state, &WsEvent::FilesUpdated);
 
         return Ok(Json(UploadResponse {
             saved_as,
@@ -597,22 +835,31 @@ async fn main() {
     let (state_path, incoming_dir) = default_dirs();
     let persisted = load_state(&state_path);
     let host_name = read_hostname();
+    let _mdns = start_mdns(&host_name, port);
+    let mdns_active = _mdns.is_some();
+    let (events_tx, _) = broadcast::channel::<String>(64);
 
     let state = Arc::new(AppState {
         port,
         host_name: host_name.clone(),
+        mdns_active,
         state_path,
         incoming_dir,
         data: RwLock::new(persisted),
         pending_pair: RwLock::new(None),
+        events_tx,
     });
 
     let app = Router::new()
         .route("/", get(index_html))
+        .route("/manifest.webmanifest", get(pwa_manifest))
+        .route("/icon.svg", get(app_icon_svg))
         .route("/local/status", get(local_status))
         .route("/local/pair", post(local_create_pair))
         .route("/local/devices/{id}", delete(local_revoke_device))
         .route("/local/share", post(local_share_file))
+        .route("/local/ws", get(local_ws))
+        .route("/api/ws", get(api_ws))
         .route("/api/pair/exchange", post(api_pair_exchange))
         .route("/api/status", get(api_status))
         .route("/api/clipboard", get(api_get_clipboard).post(api_set_clipboard))
@@ -629,10 +876,12 @@ async fn main() {
         .await
         .expect("No se pudo abrir el puerto de maca-connectd");
     println!(
-        "maca-connectd activo en http://{}:{} (equipo: {})",
+        "maca-connectd v{} activo en http://{}:{} (equipo: {}, mDNS: {})",
+        env!("CARGO_PKG_VERSION"),
         detect_lan_ip(),
         port,
-        host_name
+        host_name,
+        if mdns_active { "activo" } else { "inactivo" }
     );
 
     axum::serve(
@@ -641,4 +890,17 @@ async fn main() {
     )
     .await
     .expect("Error ejecutando servidor maca-connectd");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_valid_qr_svg() {
+        let svg = build_qr_svg("http://192.168.1.27:47291/?pair=test123");
+        assert!(svg.starts_with("<svg "));
+        assert!(svg.ends_with("</svg>"));
+        assert!(svg.contains("<rect "));
+    }
 }

@@ -80,7 +80,7 @@ fn print_qr(url: &str) {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("Uso: maca-connect [status|--json|pair|devices|revoke <id>|send <archivo>]");
+        println!("Uso: maca-connect [status|--json|pair [--json]|devices|revoke <id>|send <archivo>]");
         return ExitCode::SUCCESS;
     }
 
@@ -106,6 +106,10 @@ fn main() -> ExitCode {
                     println!("=== MACA-CONNECT v{} ===", st.version);
                     println!("  Equipo      : {}", st.host_name);
                     println!("  Dirección   : http://{}:{}", st.lan_ip, st.port);
+                    println!(
+                        "  mDNS Wi-Fi  : {}",
+                        if st.mdns_active { "activo (_maca-connect._tcp.local.)" } else { "inactivo" }
+                    );
                     println!("  Enlazados   : {} dispositivo(s)", st.paired_count);
                     println!("  Recibidos   : {}", st.incoming_dir);
                     println!("  Compartidos : {} archivo(s) listos para el teléfono", st.shared_count);
@@ -126,20 +130,26 @@ fn main() -> ExitCode {
             }
         },
         "pair" => match local_http("POST", "/local/pair", Some("{}")) {
-            Ok((200, body)) => match serde_json::from_str::<PairTicket>(&body) {
-                Ok(t) => {
-                    println!("=== ESCANEA CON TU TELÉFONO (MISMO WI-FI) ===");
-                    print_qr(&t.url);
-                    println!("  Enlace directo : {}", t.url);
-                    println!("  PIN manual     : {}", t.pin);
-                    println!("  Expira en      : {} minutos", t.expires_in_secs / 60);
-                    ExitCode::SUCCESS
+            Ok((200, body)) => {
+                if args.iter().any(|a| a == "--json") {
+                    println!("{}", body);
+                    return ExitCode::SUCCESS;
                 }
-                Err(e) => {
-                    eprintln!("Error parseando ticket: {}", e);
-                    ExitCode::FAILURE
+                match serde_json::from_str::<PairTicket>(&body) {
+                    Ok(t) => {
+                        println!("=== ESCANEA CON TU TELÉFONO (MISMO WI-FI) ===");
+                        print_qr(&t.url);
+                        println!("  Enlace directo : {}", t.url);
+                        println!("  PIN manual     : {}", t.pin);
+                        println!("  Expira en      : {} minutos", t.expires_in_secs / 60);
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("Error parseando ticket: {}", e);
+                        ExitCode::FAILURE
+                    }
                 }
-            },
+            }
             Ok((code, body)) => {
                 eprintln!("Error ({}): {}", code, body);
                 ExitCode::FAILURE
