@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/maca-connect-proto",
+    "crates/maca-connectd",
+    "crates/maca-connect",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"

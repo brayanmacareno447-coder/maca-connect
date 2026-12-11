@@ -1,0 +1,644 @@
+mod web_ui;
+
+use axum::{
+    extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Query, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{Html, IntoResponse},
+    routing::{delete, get, post},
+    Json, Router,
+};
+use maca_connect_proto::{
+    hex_encode, sanitize_filename, ClipboardPayload, FileEntry, MediaActionRequest, MediaStatus,
+    NotifyRequest, PairExchangeRequest, PairExchangeResponse, PairTicket, PairedDevice,
+    PublicDevice, ShareFileRequest, StatusResponse, UploadResponse, DEFAULT_PORT,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    env, fs,
+    io::Write,
+    net::{SocketAddr, UdpSocket},
+    os::unix::fs::PermissionsExt,
+    path::{Path as StdPath, PathBuf},
+    process::{Command, Stdio},
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio::{io::AsyncWriteExt, net::TcpListener, sync::RwLock};
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct PersistedState {
+    devices: Vec<PairedDevice>,
+    shared_files: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingPair {
+    code: String,
+    pin: String,
+    expires_at: u64,
+}
+
+struct AppState {
+    port: u16,
+    host_name: String,
+    state_path: PathBuf,
+    incoming_dir: PathBuf,
+    data: RwLock<PersistedState>,
+    pending_pair: RwLock<Option<PendingPair>>,
+}
+
+#[derive(Deserialize)]
+struct TokenQuery {
+    token: Option<String>,
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn random_hex(len_bytes: usize) -> String {
+    let mut buf = vec![0u8; len_bytes];
+    let _ = getrandom::getrandom(&mut buf);
+    hex_encode(&buf)
+}
+
+fn random_pin_6() -> String {
+    let mut buf = [0u8; 4];
+    let _ = getrandom::getrandom(&mut buf);
+    let num = u32::from_le_bytes(buf) % 1_000_000;
+    format!("{:06}", num)
+}
+
+fn detect_lan_ip() -> String {
+    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("1.1.1.1:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                if !addr.ip().is_loopback() {
+                    return addr.ip().to_string();
+                }
+            }
+        }
+    }
+    "127.0.0.1".to_string()
+}
+
+fn read_hostname() -> String {
+    fs::read_to_string("/etc/hostname")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Maca OS".to_string())
+}
+
+fn default_dirs() -> (PathBuf, PathBuf) {
+    let home = env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    let home_p = PathBuf::from(&home);
+    let cfg_dir = home_p.join(".config/maca/connect");
+    let _ = fs::create_dir_all(&cfg_dir);
+    let state_path = cfg_dir.join("state.json");
+
+    let dl_base = if home_p.join("Descargas").is_dir() {
+        home_p.join("Descargas")
+    } else {
+        home_p.join("Downloads")
+    };
+    let incoming_dir = dl_base.join("MacaConnect");
+    let _ = fs::create_dir_all(&incoming_dir);
+
+    (state_path, incoming_dir)
+}
+
+fn load_state(path: &StdPath) -> PersistedState {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_state(path: &StdPath, data: &PersistedState) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
+    fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+fn desktop_env_cmd(bin: &str) -> Command {
+    let mut cmd = Command::new(bin);
+    if env::var("DISPLAY").is_err() {
+        cmd.env("DISPLAY", ":0");
+    }
+    cmd
+}
+
+fn send_desktop_notify(title: &str, body: &str) {
+    let _ = desktop_env_cmd("notify-send")
+        .args(["-a", "Maca Connect", title, body])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+fn extract_token(headers: &HeaderMap, q_token: Option<&str>) -> Option<String> {
+    if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+        if let Some(tok) = auth.strip_prefix("Bearer ") {
+            return Some(tok.trim().to_string());
+        }
+    }
+    q_token.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+async fn is_authorized(state: &AppState, headers: &HeaderMap, q_token: Option<&str>) -> bool {
+    let Some(tok) = extract_token(headers, q_token) else {
+        return false;
+    };
+    let guard = state.data.read().await;
+    guard.devices.iter().any(|d| d.token == tok)
+}
+
+fn require_loopback(addr: SocketAddr) -> Result<(), (StatusCode, String)> {
+    if addr.ip().is_loopback() {
+        Ok(())
+    } else {
+        Err((StatusCode::FORBIDDEN, "Solo permitido desde localhost".to_string()))
+    }
+}
+
+fn build_status(state: &AppState, data: &PersistedState) -> StatusResponse {
+    let devices = data
+        .devices
+        .iter()
+        .map(|d| PublicDevice {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            paired_at: d.paired_at,
+        })
+        .collect();
+    StatusResponse {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        host_name: state.host_name.clone(),
+        lan_ip: detect_lan_ip(),
+        port: state.port,
+        paired_count: data.devices.len(),
+        devices,
+        incoming_dir: state.incoming_dir.to_string_lossy().to_string(),
+        shared_count: data.shared_files.len(),
+    }
+}
+
+async fn index_html() -> Html<&'static str> {
+    Html(web_ui::MOBILE_HTML)
+}
+
+async fn local_status(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<StatusResponse>, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let data = state.data.read().await;
+    Ok(Json(build_status(&state, &data)))
+}
+
+async fn local_create_pair(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<PairTicket>, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let code = random_hex(12);
+    let pin = random_pin_6();
+    let ttl = 300u64;
+    let host = detect_lan_ip();
+    let url = format!("http://{}:{}/?pair={}", host, state.port, code);
+
+    let mut guard = state.pending_pair.write().await;
+    *guard = Some(PendingPair {
+        code: code.clone(),
+        pin: pin.clone(),
+        expires_at: now_unix() + ttl,
+    });
+
+    Ok(Json(PairTicket {
+        code,
+        pin,
+        url,
+        host,
+        port: state.port,
+        expires_in_secs: ttl,
+    }))
+}
+
+async fn local_revoke_device(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let mut data = state.data.write().await;
+    let before = data.devices.len();
+    data.devices.retain(|d| d.id != id);
+    if data.devices.len() == before {
+        return Err((StatusCode::NOT_FOUND, "Dispositivo no encontrado".to_string()));
+    }
+    save_state(&state.state_path, &data).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn local_share_file(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ShareFileRequest>,
+) -> Result<Json<FileEntry>, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let src = PathBuf::from(&req.path);
+    let meta = fs::metadata(&src).map_err(|e| (StatusCode::BAD_REQUEST, format!("Archivo inválido: {}", e)))?;
+    if !meta.is_file() {
+        return Err((StatusCode::BAD_REQUEST, "La ruta no es un archivo regular".to_string()));
+    }
+    let clean_name = sanitize_filename(&req.path)
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Nombre de archivo inválido".to_string()))?;
+    let abs = fs::canonicalize(&src).unwrap_or(src);
+
+    let mut data = state.data.write().await;
+    data.shared_files
+        .insert(clean_name.clone(), abs.to_string_lossy().to_string());
+    save_state(&state.state_path, &data).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    Ok(Json(FileEntry {
+        name: clean_name,
+        size_bytes: meta.len(),
+        direction: "shared".to_string(),
+    }))
+}
+
+async fn api_pair_exchange(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<PairExchangeRequest>,
+) -> Result<Json<PairExchangeResponse>, (StatusCode, String)> {
+    let mut pending = state.pending_pair.write().await;
+    let Some(ticket) = pending.as_ref() else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "No hay un emparejamiento activo. Ejecuta 'maca-connect pair' en tu PC.".to_string(),
+        ));
+    };
+    if now_unix() > ticket.expires_at {
+        *pending = None;
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "El código expiró. Genera uno nuevo en tu PC.".to_string(),
+        ));
+    }
+    let input = req.code_or_pin.trim();
+    if input != ticket.code && input != ticket.pin {
+        return Err((StatusCode::UNAUTHORIZED, "Código o PIN incorrecto.".to_string()));
+    }
+    *pending = None;
+    drop(pending);
+
+    let dev_name = req.device_name.trim();
+    let dev_name = if dev_name.is_empty() {
+        "Teléfono".to_string()
+    } else {
+        dev_name.chars().take(60).collect()
+    };
+
+    let dev = PairedDevice {
+        id: random_hex(6),
+        name: dev_name.clone(),
+        token: random_hex(24),
+        paired_at: now_unix(),
+    };
+
+    let mut data = state.data.write().await;
+    data.devices.push(dev.clone());
+    save_state(&state.state_path, &data).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    send_desktop_notify("Dispositivo enlazado", &format!("{} se conectó a Maca OS", dev.name));
+
+    Ok(Json(PairExchangeResponse {
+        device_id: dev.id,
+        device_name: dev.name,
+        token: dev.token,
+        host_name: state.host_name.clone(),
+    }))
+}
+
+async fn api_status(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<StatusResponse>, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let data = state.data.read().await;
+    Ok(Json(build_status(&state, &data)))
+}
+
+async fn api_get_clipboard(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<ClipboardPayload>, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let text = desktop_env_cmd("xclip")
+        .args(["-o", "-selection", "clipboard"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .unwrap_or_default();
+    Ok(Json(ClipboardPayload { text }))
+}
+
+async fn api_set_clipboard(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(payload): Json<ClipboardPayload>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err((StatusCode::UNAUTHORIZED, "No autorizado".to_string()));
+    }
+    let mut child = desktop_env_cmd("xclip")
+        .args(["-i", "-selection", "clipboard"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Error xclip: {}", e)))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(payload.text.as_bytes());
+    }
+    let _ = child.wait();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn api_get_media(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<MediaStatus>, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let run_pc = |args: &[&str]| -> String {
+        Command::new("playerctl")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
+    Ok(Json(MediaStatus {
+        status: run_pc(&["status"]),
+        title: run_pc(&["metadata", "xesam:title"]),
+        artist: run_pc(&["metadata", "xesam:artist"]),
+    }))
+}
+
+async fn api_media_action(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<MediaActionRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    match req.action.as_str() {
+        "play-pause" | "next" | "previous" => {
+            let _ = Command::new("playerctl").arg(&req.action).status();
+        }
+        "vol-up" => {
+            let _ = Command::new("pactl")
+                .args(["set-sink-volume", "@DEFAULT_SINK@", "+5%"])
+                .status();
+        }
+        "vol-down" => {
+            let _ = Command::new("pactl")
+                .args(["set-sink-volume", "@DEFAULT_SINK@", "-5%"])
+                .status();
+        }
+        "vol-mute" => {
+            let _ = Command::new("pactl")
+                .args(["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+                .status();
+        }
+        _ => return Err(StatusCode::BAD_REQUEST),
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn api_notify(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<NotifyRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let title = if req.title.trim().is_empty() {
+        "Maca Connect"
+    } else {
+        req.title.trim()
+    };
+    send_desktop_notify(title, req.body.trim());
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn api_list_files(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<FileEntry>>, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let mut out = Vec::new();
+    let data = state.data.read().await;
+    for (name, path) in &data.shared_files {
+        if let Ok(meta) = fs::metadata(path) {
+            if meta.is_file() {
+                out.push(FileEntry {
+                    name: name.clone(),
+                    size_bytes: meta.len(),
+                    direction: "shared".to_string(),
+                });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Json(out))
+}
+
+fn unique_dest_path(dir: &StdPath, name: &str) -> (String, PathBuf) {
+    let candidate = dir.join(name);
+    if !candidate.exists() {
+        return (name.to_string(), candidate);
+    }
+    let p = StdPath::new(name);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("archivo");
+    let ext = p.extension().and_then(|s| s.to_str());
+    for i in 1..10_000u32 {
+        let next_name = match ext {
+            Some(e) => format!("{}_{}.{}", stem, i, e),
+            None => format!("{}_{}", stem, i),
+        };
+        let next_path = dir.join(&next_name);
+        if !next_path.exists() {
+            return (next_name, next_path);
+        }
+    }
+    (name.to_string(), candidate)
+}
+
+async fn api_upload_file(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    mut multipart: Multipart,
+) -> Result<Json<UploadResponse>, (StatusCode, String)> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err((StatusCode::UNAUTHORIZED, "No autorizado".to_string()));
+    }
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("Error leyendo multipart: {}", e)))?
+    {
+        let raw_name = field.file_name().unwrap_or("archivo.bin").to_string();
+        let clean = sanitize_filename(&raw_name).unwrap_or_else(|| "archivo.bin".to_string());
+        let (saved_as, dest_path) = unique_dest_path(&state.incoming_dir, &clean);
+        let tmp_path = dest_path.with_extension("maca_part");
+
+        let mut file = tokio::fs::File::create(&tmp_path)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("No se pudo crear archivo: {}", e)))?;
+        let mut hasher = Sha256::new();
+        let mut total: u64 = 0;
+
+        while let Some(chunk) = field
+            .chunk()
+            .await
+            .map_err(|e| (StatusCode::BAD_REQUEST, format!("Error recibiendo datos: {}", e)))?
+        {
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Error escribiendo: {}", e)))?;
+            hasher.update(&chunk);
+            total += chunk.len() as u64;
+        }
+        file.flush()
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        drop(file);
+
+        tokio::fs::rename(&tmp_path, &dest_path)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+        let sha256 = hex_encode(&hasher.finalize());
+        send_desktop_notify(
+            "Archivo recibido",
+            &format!("{} ({} KB) en Descargas/MacaConnect", saved_as, (total / 1024).max(1)),
+        );
+
+        return Ok(Json(UploadResponse {
+            saved_as,
+            size_bytes: total,
+            sha256,
+            path: dest_path.to_string_lossy().to_string(),
+        }));
+    }
+    Err((StatusCode::BAD_REQUEST, "No se recibió ningún archivo".to_string()))
+}
+
+async fn api_download_file(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+    Path(name): Path<String>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_authorized(&state, &headers, q.token.as_deref()).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let clean = sanitize_filename(&name).ok_or(StatusCode::BAD_REQUEST)?;
+    let path_str = {
+        let data = state.data.read().await;
+        data.shared_files.get(&clean).cloned()
+    }
+    .ok_or(StatusCode::NOT_FOUND)?;
+
+    let bytes = tokio::fs::read(&path_str).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    let mut resp_headers = HeaderMap::new();
+    resp_headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    if let Ok(val) = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", clean)) {
+        resp_headers.insert(header::CONTENT_DISPOSITION, val);
+    }
+    Ok((resp_headers, bytes))
+}
+
+#[tokio::main]
+async fn main() {
+    let port: u16 = env::var("MACA_CONNECT_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DEFAULT_PORT);
+
+    let (state_path, incoming_dir) = default_dirs();
+    let persisted = load_state(&state_path);
+    let host_name = read_hostname();
+
+    let state = Arc::new(AppState {
+        port,
+        host_name: host_name.clone(),
+        state_path,
+        incoming_dir,
+        data: RwLock::new(persisted),
+        pending_pair: RwLock::new(None),
+    });
+
+    let app = Router::new()
+        .route("/", get(index_html))
+        .route("/local/status", get(local_status))
+        .route("/local/pair", post(local_create_pair))
+        .route("/local/devices/{id}", delete(local_revoke_device))
+        .route("/local/share", post(local_share_file))
+        .route("/api/pair/exchange", post(api_pair_exchange))
+        .route("/api/status", get(api_status))
+        .route("/api/clipboard", get(api_get_clipboard).post(api_set_clipboard))
+        .route("/api/media", get(api_get_media).post(api_media_action))
+        .route("/api/notify", post(api_notify))
+        .route("/api/files", get(api_list_files))
+        .route("/api/files/upload", post(api_upload_file))
+        .route("/api/files/download/{name}", get(api_download_file))
+        .layer(DefaultBodyLimit::max(256 * 1024 * 1024))
+        .with_state(state);
+
+    let bind_addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let listener = TcpListener::bind(bind_addr)
+        .await
+        .expect("No se pudo abrir el puerto de maca-connectd");
+    println!(
+        "maca-connectd activo en http://{}:{} (equipo: {})",
+        detect_lan_ip(),
+        port,
+        host_name
+    );
+
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .expect("Error ejecutando servidor maca-connectd");
+}
