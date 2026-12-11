@@ -1,4 +1,5 @@
 mod input;
+mod system;
 mod web_ui;
 
 use axum::{
@@ -11,12 +12,14 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
-use input::InputEngine;
+use input::{press_key, run_gesture, type_text, InputEngine};
 use maca_connect_proto::{
-    hex_encode, sanitize_filename, ClipboardPayload, FileEntry, MediaActionRequest, MediaStatus,
-    NotifyRequest, PairExchangeRequest, PairExchangeResponse, PairTicket, PairedDevice,
-    PublicDevice, ShareFileRequest, StatusResponse, UploadResponse, WsClientCommand, WsEvent,
-    DEFAULT_PORT, MDNS_SERVICE_TYPE,
+    hex_encode, is_valid_http_url, sanitize_filename, ClipboardEntry, ClipboardPayload, FileEntry,
+    GestureRequest, KeyboardKeyRequest, KeyboardTextRequest, LevelRequest, MediaActionRequest,
+    MediaStatus, NightLightRequest, NotifyRequest, OpenUrlRequest, PairExchangeRequest,
+    PairExchangeResponse, PairTicket, PairedDevice, PowerActionRequest, PublicDevice,
+    ScreenshotResponse, ShareFileRequest, StatusResponse, SystemStats, UploadResponse,
+    WsClientCommand, WsEvent, DEFAULT_PORT, MDNS_SERVICE_TYPE,
 };
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use qrcode::{Color as QrColor, QrCode};
@@ -29,9 +32,14 @@ use std::{
     net::{SocketAddr, UdpSocket},
     os::unix::fs::PermissionsExt,
     path::{Path as StdPath, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
+};
+use system::{
+    capture_screenshot, current_local_art_path, desktop_env_cmd, exec_media_action,
+    exec_power_action, open_url_in_browser, read_media_status, ring_pc, send_desktop_notify,
+    set_volume_percent, SystemMonitor,
 };
 use tokio::{
     io::AsyncWriteExt,
@@ -58,10 +66,13 @@ struct AppState {
     mdns_active: bool,
     state_path: PathBuf,
     incoming_dir: PathBuf,
+    screenshot_path: PathBuf,
     data: RwLock<PersistedState>,
     pending_pair: RwLock<Option<PendingPair>>,
+    clip_history: RwLock<Vec<ClipboardEntry>>,
     events_tx: broadcast::Sender<String>,
     input: InputEngine,
+    sys: SystemMonitor,
 }
 
 #[derive(Deserialize)]
@@ -197,72 +208,48 @@ fn save_state(path: &StdPath, data: &PersistedState) -> Result<(), String> {
     fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
-fn desktop_env_cmd(bin: &str) -> Command {
-    let mut cmd = Command::new(bin);
-    if env::var("DISPLAY").is_err() {
-        cmd.env("DISPLAY", ":0");
-    }
-    cmd
-}
-
-fn send_desktop_notify(title: &str, body: &str) {
-    let _ = desktop_env_cmd("notify-send")
-        .args(["-a", "Maca Connect", title, body])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
-}
-
 fn broadcast_event(state: &AppState, ev: &WsEvent) {
     if let Ok(json) = serde_json::to_string(ev) {
         let _ = state.events_tx.send(json);
     }
 }
 
-fn read_media_status() -> MediaStatus {
-    let run_pc = |args: &[&str]| -> String {
-        Command::new("playerctl")
-            .args(args)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default()
-    };
-    MediaStatus {
-        status: run_pc(&["status"]),
-        title: run_pc(&["metadata", "xesam:title"]),
-        artist: run_pc(&["metadata", "xesam:artist"]),
-    }
+fn broadcast_media(state: &AppState) {
+    let m = read_media_status();
+    broadcast_event(
+        state,
+        &WsEvent::MediaUpdated {
+            status: m.status,
+            title: m.title,
+            artist: m.artist,
+            art_url: m.art_url,
+            has_local_art: m.has_local_art,
+            volume_percent: m.volume_percent,
+            muted: m.muted,
+        },
+    );
 }
 
-fn exec_media_action(action: &str) -> bool {
-    match action {
-        "play-pause" | "next" | "previous" => {
-            let _ = Command::new("playerctl").arg(action).status();
-            true
-        }
-        "vol-up" => {
-            let _ = Command::new("pactl")
-                .args(["set-sink-volume", "@DEFAULT_SINK@", "+5%"])
-                .status();
-            true
-        }
-        "vol-down" => {
-            let _ = Command::new("pactl")
-                .args(["set-sink-volume", "@DEFAULT_SINK@", "-5%"])
-                .status();
-            true
-        }
-        "vol-mute" => {
-            let _ = Command::new("pactl")
-                .args(["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
-                .status();
-            true
-        }
-        _ => false,
+async fn push_clip_history(state: &AppState, text: &str, source: &str) {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return;
     }
+    let stored: String = trimmed.chars().take(1000).collect();
+    let mut hist = state.clip_history.write().await;
+    if hist.first().map(|e| e.text.as_str()) == Some(stored.as_str()) {
+        return;
+    }
+    hist.retain(|e| e.text != stored);
+    hist.insert(
+        0,
+        ClipboardEntry {
+            text: stored,
+            source: source.to_string(),
+            timestamp: now_unix(),
+        },
+    );
+    hist.truncate(8);
 }
 
 fn extract_token(headers: &HeaderMap, q_token: Option<&str>) -> Option<String> {
@@ -426,6 +413,24 @@ async fn local_share_file(
     }))
 }
 
+async fn local_unshare_file(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let clean = sanitize_filename(&name)
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Nombre inválido".to_string()))?;
+    let mut data = state.data.write().await;
+    if data.shared_files.remove(&clean).is_none() {
+        return Err((StatusCode::NOT_FOUND, "Archivo no encontrado".to_string()));
+    }
+    save_state(&state.state_path, &data).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    drop(data);
+    broadcast_event(&state, &WsEvent::FilesUpdated);
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn local_ws(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     State(state): State<Arc<AppState>>,
@@ -464,6 +469,28 @@ async fn handle_ws(mut socket: WebSocket, state: Arc<AppState>, allow_commands: 
             }
             incoming = socket.recv() => {
                 match incoming {
+                    Some(Ok(Message::Binary(bin))) => {
+                        if !allow_commands {
+                            continue;
+                        }
+                        let b: &[u8] = bin.as_ref();
+                        match b {
+                            [0x01, xh, xl, yh, yl] => {
+                                let dx = i16::from_be_bytes([*xh, *xl]) as i32;
+                                let dy = i16::from_be_bytes([*yh, *yl]) as i32;
+                                state.input.move_rel(dx, dy);
+                            }
+                            [0x02, xh, xl, yh, yl] => {
+                                let dx = i16::from_be_bytes([*xh, *xl]) as i32;
+                                let dy = i16::from_be_bytes([*yh, *yl]) as i32;
+                                state.input.scroll(dx, dy);
+                            }
+                            [0x03, btn] => state.input.click_code(*btn),
+                            [0x04, btn] => state.input.button_down_code(*btn),
+                            [0x05, btn] => state.input.button_up_code(*btn),
+                            _ => {}
+                        }
+                    }
                     Some(Ok(Message::Text(txt))) => {
                         if !allow_commands {
                             continue;
@@ -475,15 +502,23 @@ async fn handle_ws(mut socket: WebSocket, state: Arc<AppState>, allow_commands: 
                                 WsClientCommand::ButtonDown { button } => state.input.button_down(&button),
                                 WsClientCommand::ButtonUp { button } => state.input.button_up(&button),
                                 WsClientCommand::Scroll { dx, dy } => state.input.scroll(dx, dy),
+                                WsClientCommand::Key { key } => {
+                                    let _ = press_key(&key);
+                                }
+                                WsClientCommand::Text { text } => {
+                                    let _ = type_text(&text);
+                                }
+                                WsClientCommand::Gesture { gesture } => {
+                                    let _ = run_gesture(&gesture);
+                                }
                                 WsClientCommand::Media { action } => {
                                     if exec_media_action(&action) {
-                                        let m = read_media_status();
-                                        broadcast_event(&state, &WsEvent::MediaUpdated {
-                                            status: m.status,
-                                            title: m.title,
-                                            artist: m.artist,
-                                        });
+                                        broadcast_media(&state);
                                     }
+                                }
+                                WsClientCommand::Volume { percent } => {
+                                    set_volume_percent(percent);
+                                    broadcast_media(&state);
                                 }
                                 WsClientCommand::Ping => {
                                     let _ = socket.send(Message::text("{\"type\":\"pong\"}")).await;
@@ -517,8 +552,8 @@ async fn api_pair_exchange(
             "El código expiró. Genera uno nuevo en tu PC.".to_string(),
         ));
     }
-    let input = req.code_or_pin.trim();
-    if input != ticket.code && input != ticket.pin {
+    let input_code = req.code_or_pin.trim();
+    if input_code != ticket.code && input_code != ticket.pin {
         return Err((StatusCode::UNAUTHORIZED, "Código o PIN incorrecto.".to_string()));
     }
     *pending = None;
@@ -544,7 +579,7 @@ async fn api_pair_exchange(
     save_state(&state.state_path, &data).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     drop(data);
 
-    send_desktop_notify("Dispositivo enlazado", &format!("{} se conectó a Maca OS", dev.name));
+    send_desktop_notify("Dispositivo enlazado", &format!("{} se conectó a Maca OS", dev.name), false);
     broadcast_event(
         &state,
         &WsEvent::Paired {
@@ -573,6 +608,174 @@ async fn api_status(
     Ok(Json(build_status(&state, &data)))
 }
 
+async fn api_system_stats(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<SystemStats>, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(Json(state.sys.stats()))
+}
+
+async fn api_set_volume(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<LevelRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    set_volume_percent(req.percent);
+    broadcast_media(&state);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn api_set_brightness(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<LevelRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    state.sys.set_brightness(req.percent);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn api_set_night_light(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<NightLightRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    state.sys.set_night_light(req.enabled);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn api_power(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<PowerActionRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if exec_power_action(&req.action) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(StatusCode::BAD_REQUEST)
+    }
+}
+
+async fn api_ring(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    ring_pc();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn api_open_url(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<OpenUrlRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if !is_valid_http_url(&req.url) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if open_url_in_browser(req.url.trim()) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(StatusCode::INTERNAL_SERVER_ERROR)
+    }
+}
+
+async fn api_kb_text(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<KeyboardTextRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if type_text(&req.text) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(StatusCode::BAD_REQUEST)
+    }
+}
+
+async fn api_kb_key(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<KeyboardKeyRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if press_key(&req.key) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(StatusCode::BAD_REQUEST)
+    }
+}
+
+async fn api_gesture(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<GestureRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if run_gesture(&req.gesture) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(StatusCode::BAD_REQUEST)
+    }
+}
+
+async fn api_take_screenshot(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<ScreenshotResponse>, (StatusCode, String)> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err((StatusCode::UNAUTHORIZED, "No autorizado".to_string()));
+    }
+    let path = state.screenshot_path.clone();
+    let res = tokio::task::spawn_blocking(move || capture_screenshot(&path))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(res))
+}
+
+async fn api_latest_screenshot(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_authorized(&state, &headers, q.token.as_deref()).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let bytes = tokio::fs::read(&state.screenshot_path)
+        .await
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok((h, bytes))
+}
+
 async fn api_get_clipboard(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -587,6 +790,7 @@ async fn api_get_clipboard(
         .filter(|o| o.status.success())
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .unwrap_or_default();
+    push_clip_history(&state, &text, "pc").await;
     Ok(Json(ClipboardPayload { text }))
 }
 
@@ -609,6 +813,7 @@ async fn api_set_clipboard(
         let _ = stdin.write_all(payload.text.as_bytes());
     }
     let _ = child.wait();
+    push_clip_history(&state, &payload.text, "phone").await;
     broadcast_event(
         &state,
         &WsEvent::ClipboardUpdated {
@@ -616,6 +821,17 @@ async fn api_set_clipboard(
         },
     );
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn api_clipboard_history(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<ClipboardEntry>>, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let hist = state.clip_history.read().await;
+    Ok(Json(hist.clone()))
 }
 
 async fn api_get_media(
@@ -626,6 +842,34 @@ async fn api_get_media(
         return Err(StatusCode::UNAUTHORIZED);
     }
     Ok(Json(read_media_status()))
+}
+
+async fn api_media_art(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_authorized(&state, &headers, q.token.as_deref()).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let art_path = current_local_art_path().ok_or(StatusCode::NOT_FOUND)?;
+    let bytes = tokio::fs::read(&art_path).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    let mime = match art_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => "image/jpeg",
+    };
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok((h, bytes))
 }
 
 async fn api_media_action(
@@ -639,15 +883,7 @@ async fn api_media_action(
     if !exec_media_action(&req.action) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let m = read_media_status();
-    broadcast_event(
-        &state,
-        &WsEvent::MediaUpdated {
-            status: m.status,
-            title: m.title,
-            artist: m.artist,
-        },
-    );
+    broadcast_media(&state);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -664,7 +900,7 @@ async fn api_notify(
     } else {
         req.title.trim()
     };
-    send_desktop_notify(title, req.body.trim());
+    send_desktop_notify(title, req.body.trim(), false);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -690,6 +926,25 @@ async fn api_list_files(
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Json(out))
+}
+
+async fn api_delete_shared(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let clean = sanitize_filename(&name).ok_or(StatusCode::BAD_REQUEST)?;
+    let mut data = state.data.write().await;
+    if data.shared_files.remove(&clean).is_none() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let _ = save_state(&state.state_path, &data);
+    drop(data);
+    broadcast_event(&state, &WsEvent::FilesUpdated);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn unique_dest_path(dir: &StdPath, name: &str) -> (String, PathBuf) {
@@ -761,6 +1016,7 @@ async fn api_upload_file(
         send_desktop_notify(
             "Archivo recibido",
             &format!("{} ({} KB) en Descargas/MacaConnect", saved_as, (total / 1024).max(1)),
+            false,
         );
         broadcast_event(&state, &WsEvent::FilesUpdated);
 
@@ -816,6 +1072,8 @@ async fn main() {
     let mdns_active = _mdns.is_some();
     let (events_tx, _) = broadcast::channel::<String>(64);
     let input = InputEngine::spawn();
+    let sys = SystemMonitor::new();
+    let screenshot_path = PathBuf::from(format!("/tmp/maca-connect-screen-{}.jpg", std::process::id()));
 
     let state = Arc::new(AppState {
         port,
@@ -823,10 +1081,13 @@ async fn main() {
         mdns_active,
         state_path,
         incoming_dir,
+        screenshot_path,
         data: RwLock::new(persisted),
         pending_pair: RwLock::new(None),
+        clip_history: RwLock::new(Vec::new()),
         events_tx,
         input,
+        sys,
     });
 
     let app = Router::new()
@@ -837,14 +1098,30 @@ async fn main() {
         .route("/local/pair", post(local_create_pair))
         .route("/local/devices/{id}", delete(local_revoke_device))
         .route("/local/share", post(local_share_file))
+        .route("/local/share/{name}", delete(local_unshare_file))
         .route("/local/ws", get(local_ws))
         .route("/api/ws", get(api_ws))
         .route("/api/pair/exchange", post(api_pair_exchange))
         .route("/api/status", get(api_status))
+        .route("/api/system/stats", get(api_system_stats))
+        .route("/api/system/volume", post(api_set_volume))
+        .route("/api/system/brightness", post(api_set_brightness))
+        .route("/api/system/night-light", post(api_set_night_light))
+        .route("/api/system/power", post(api_power))
+        .route("/api/ring", post(api_ring))
+        .route("/api/open-url", post(api_open_url))
+        .route("/api/keyboard/text", post(api_kb_text))
+        .route("/api/keyboard/key", post(api_kb_key))
+        .route("/api/gesture", post(api_gesture))
+        .route("/api/screenshot", post(api_take_screenshot))
+        .route("/api/screenshot/latest", get(api_latest_screenshot))
         .route("/api/clipboard", get(api_get_clipboard).post(api_set_clipboard))
+        .route("/api/clipboard/history", get(api_clipboard_history))
         .route("/api/media", get(api_get_media).post(api_media_action))
+        .route("/api/media/art", get(api_media_art))
         .route("/api/notify", post(api_notify))
         .route("/api/files", get(api_list_files))
+        .route("/api/files/shared/{name}", delete(api_delete_shared))
         .route("/api/files/upload", post(api_upload_file))
         .route("/api/files/download/{name}", get(api_download_file))
         .layer(DefaultBodyLimit::max(256 * 1024 * 1024))
@@ -855,7 +1132,7 @@ async fn main() {
         .await
         .expect("No se pudo abrir el puerto de maca-connectd");
     println!(
-        "maca-connectd v{} activo en http://{}:{} (equipo: {}, mDNS: {}, XTest nativo)",
+        "maca-connectd v{} activo en http://{}:{} (equipo: {}, mDNS: {}, XTest binario)",
         env!("CARGO_PKG_VERSION"),
         detect_lan_ip(),
         port,

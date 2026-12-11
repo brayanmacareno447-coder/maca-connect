@@ -64,6 +64,13 @@ pub struct ClipboardPayload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardEntry {
+    pub text: String,
+    pub source: String,
+    pub timestamp: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaActionRequest {
     pub action: String,
 }
@@ -73,6 +80,71 @@ pub struct MediaStatus {
     pub status: String,
     pub title: String,
     pub artist: String,
+    #[serde(default)]
+    pub art_url: String,
+    #[serde(default)]
+    pub has_local_art: bool,
+    #[serde(default)]
+    pub volume_percent: u8,
+    #[serde(default)]
+    pub muted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemStats {
+    pub cpu_percent: f32,
+    pub ram_used_gb: f32,
+    pub ram_total_gb: f32,
+    pub temp_c: Option<f32>,
+    pub battery_percent: Option<u8>,
+    pub battery_charging: bool,
+    pub volume_percent: u8,
+    pub muted: bool,
+    pub brightness_percent: u8,
+    pub night_light: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LevelRequest {
+    pub percent: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NightLightRequest {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PowerActionRequest {
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenUrlRequest {
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyboardTextRequest {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyboardKeyRequest {
+    pub key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GestureRequest {
+    pub gesture: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScreenshotResponse {
+    pub width: u16,
+    pub height: u16,
+    pub size_bytes: u64,
+    pub timestamp: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +193,10 @@ pub enum WsEvent {
         status: String,
         title: String,
         artist: String,
+        art_url: String,
+        has_local_art: bool,
+        volume_percent: u8,
+        muted: bool,
     },
 }
 
@@ -132,7 +208,11 @@ pub enum WsClientCommand {
     ButtonDown { button: String },
     ButtonUp { button: String },
     Scroll { dx: i32, dy: i32 },
+    Key { key: String },
+    Text { text: String },
+    Gesture { gesture: String },
     Media { action: String },
+    Volume { percent: u8 },
     Ping,
 }
 
@@ -159,16 +239,24 @@ pub fn sanitize_filename(raw: &str) -> Option<String> {
     Some(trimmed.chars().take(180).collect())
 }
 
+pub fn is_valid_http_url(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.len() < 10 || s.len() > 2048 {
+        return false;
+    }
+    if !(s.starts_with("http://") || s.starts_with("https://")) {
+        return false;
+    }
+    !s.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn sanitizes_unsafe_paths_and_names() {
-        assert_eq!(
-            sanitize_filename("../../etc/passwd").as_deref(),
-            Some("passwd")
-        );
+        assert_eq!(sanitize_filename("../../etc/passwd").as_deref(), Some("passwd"));
         assert_eq!(
             sanitize_filename("foto verano 2026.jpg").as_deref(),
             Some("foto verano 2026.jpg")
@@ -180,5 +268,14 @@ mod tests {
     #[test]
     fn encodes_hex_correctly() {
         assert_eq!(hex_encode(&[0x00, 0xab, 0xff]), "00abff");
+    }
+
+    #[test]
+    fn validates_http_urls_strictly() {
+        assert!(is_valid_http_url("https://youtube.com/watch?v=123"));
+        assert!(is_valid_http_url("http://192.168.1.1/status"));
+        assert!(!is_valid_http_url("file:///etc/passwd"));
+        assert!(!is_valid_http_url("javascript:alert(1)"));
+        assert!(!is_valid_http_url("https://example.com/\nrm -rf"));
     }
 }

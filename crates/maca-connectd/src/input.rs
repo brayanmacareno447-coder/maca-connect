@@ -1,5 +1,6 @@
 use std::{
     env,
+    process::{Command, Stdio},
     sync::mpsc::{self, Sender},
     thread,
 };
@@ -36,6 +37,114 @@ pub fn map_button_code(name: &str) -> Option<u8> {
         "scroll_left" => Some(6),
         "scroll_right" => Some(7),
         _ => None,
+    }
+}
+
+pub fn map_key_name(name: &str) -> Option<&'static str> {
+    match name {
+        "escape" => Some("Escape"),
+        "tab" => Some("Tab"),
+        "enter" => Some("Return"),
+        "backspace" => Some("BackSpace"),
+        "delete" => Some("Delete"),
+        "space" => Some("space"),
+        "up" => Some("Up"),
+        "down" => Some("Down"),
+        "left" => Some("Left"),
+        "right" => Some("Right"),
+        "page_up" => Some("Prior"),
+        "page_down" => Some("Next"),
+        "home" => Some("Home"),
+        "end" => Some("End"),
+        "f5" => Some("F5"),
+        "f11" => Some("F11"),
+        "super" => Some("Super_L"),
+        "copy" => Some("ctrl+c"),
+        "paste" => Some("ctrl+v"),
+        "cut" => Some("ctrl+x"),
+        "undo" => Some("ctrl+z"),
+        "redo" => Some("ctrl+y"),
+        "select_all" => Some("ctrl+a"),
+        "close" => Some("alt+F4"),
+        "alt_tab" => Some("alt+Tab"),
+        _ => None,
+    }
+}
+
+fn x11_cmd(bin: &str) -> Command {
+    let mut cmd = Command::new(bin);
+    if env::var("DISPLAY").is_err() {
+        cmd.env("DISPLAY", ":0");
+    }
+    cmd
+}
+
+pub fn query_screen_size() -> (u16, u16) {
+    let disp = env::var("DISPLAY").unwrap_or_else(|_| ":0".to_string());
+    if let Ok((conn, screen_num)) = RustConnection::connect(Some(&disp)) {
+        if let Some(screen) = conn.setup().roots.get(screen_num) {
+            return (screen.width_in_pixels, screen.height_in_pixels);
+        }
+    }
+    (1920, 1080)
+}
+
+pub fn type_text(text: &str) -> bool {
+    let cleaned: String = text
+        .chars()
+        .filter(|&c| c != '\0')
+        .take(2000)
+        .collect();
+    if cleaned.is_empty() {
+        return false;
+    }
+    x11_cmd("xdotool")
+        .args(["type", "--clearmodifiers", "--delay", "2", "--", &cleaned])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+pub fn press_key(key: &str) -> bool {
+    let Some(mapped) = map_key_name(key) else {
+        return false;
+    };
+    x11_cmd("xdotool")
+        .args(["key", "--clearmodifiers", mapped])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+pub fn run_gesture(gesture: &str) -> bool {
+    match gesture {
+        "three_left" => x11_cmd("i3-msg")
+            .args(["workspace", "next"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false),
+        "three_right" => x11_cmd("i3-msg")
+            .args(["workspace", "prev"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false),
+        "three_up" => x11_cmd("i3-msg")
+            .args(["fullscreen", "toggle"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false),
+        "three_down" => press_key("alt_tab"),
+        _ => false,
     }
 }
 
@@ -76,12 +185,12 @@ impl InputEngine {
 
                 let mut failed = false;
                 if pending_dx != 0 || pending_dy != 0 {
-                    let dx = pending_dx.clamp(-450, 450) as i16;
-                    let dy = pending_dy.clamp(-450, 450) as i16;
+                    let dx = pending_dx.clamp(-500, 500) as i16;
+                    let dy = pending_dy.clamp(-500, 500) as i16;
                     if xtest::fake_input(
                         c,
                         MOTION_NOTIFY_EVENT,
-                        1, // 1 = movimiento relativo en XTest
+                        1,
                         x11rb::CURRENT_TIME,
                         x11rb::NONE,
                         dx,
@@ -118,7 +227,7 @@ impl InputEngine {
                         }
                         InputCommand::Scroll { dx, dy } => {
                             let v_btn = if dy > 0 { 5u8 } else { 4u8 };
-                            for _ in 0..dy.abs().min(10) {
+                            for _ in 0..dy.abs().min(8) {
                                 if xtest::fake_input(c, BUTTON_PRESS_EVENT, v_btn, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0).is_err()
                                     || xtest::fake_input(c, BUTTON_RELEASE_EVENT, v_btn, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0).is_err()
                                 {
@@ -128,7 +237,7 @@ impl InputEngine {
                             }
                             if !failed {
                                 let h_btn = if dx > 0 { 7u8 } else { 6u8 };
-                                for _ in 0..dx.abs().min(10) {
+                                for _ in 0..dx.abs().min(8) {
                                     if xtest::fake_input(c, BUTTON_PRESS_EVENT, h_btn, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0).is_err()
                                         || xtest::fake_input(c, BUTTON_RELEASE_EVENT, h_btn, x11rb::CURRENT_TIME, x11rb::NONE, 0, 0, 0).is_err()
                                     {
@@ -154,8 +263,8 @@ impl InputEngine {
     }
 
     pub fn move_rel(&self, dx: i32, dy: i32) {
-        let cdx = dx.clamp(-400, 400) as i16;
-        let cdy = dy.clamp(-400, 400) as i16;
+        let cdx = dx.clamp(-450, 450) as i16;
+        let cdy = dy.clamp(-450, 450) as i16;
         if cdx != 0 || cdy != 0 {
             let _ = self.tx.send(InputCommand::Move { dx: cdx, dy: cdy });
         }
@@ -163,18 +272,36 @@ impl InputEngine {
 
     pub fn click(&self, button: &str) {
         if let Some(code) = map_button_code(button) {
+            self.click_code(code);
+        }
+    }
+
+    pub fn click_code(&self, code: u8) {
+        if (1..=7).contains(&code) {
             let _ = self.tx.send(InputCommand::Click(code));
         }
     }
 
     pub fn button_down(&self, button: &str) {
         if let Some(code) = map_button_code(button) {
+            self.button_down_code(code);
+        }
+    }
+
+    pub fn button_down_code(&self, code: u8) {
+        if (1..=3).contains(&code) {
             let _ = self.tx.send(InputCommand::ButtonDown(code));
         }
     }
 
     pub fn button_up(&self, button: &str) {
         if let Some(code) = map_button_code(button) {
+            self.button_up_code(code);
+        }
+    }
+
+    pub fn button_up_code(&self, code: u8) {
+        if (1..=3).contains(&code) {
             let _ = self.tx.send(InputCommand::ButtonUp(code));
         }
     }
@@ -191,10 +318,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maps_mouse_buttons() {
+    fn maps_mouse_and_keys() {
         assert_eq!(map_button_code("left"), Some(1));
         assert_eq!(map_button_code("right"), Some(3));
-        assert_eq!(map_button_code("scroll_up"), Some(4));
-        assert_eq!(map_button_code("unknown"), None);
+        assert_eq!(map_key_name("enter"), Some("Return"));
+        assert_eq!(map_key_name("copy"), Some("ctrl+c"));
+        assert_eq!(map_key_name("rm -rf"), None);
     }
 }
