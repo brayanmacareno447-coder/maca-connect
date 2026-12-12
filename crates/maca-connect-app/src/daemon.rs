@@ -1,8 +1,9 @@
+use serde::Serialize;
 use maca_connect_proto::{
     ClipboardEntry, ClipboardPayload, FileEntry, LocalFilesResponse, MediaActionRequest,
     MediaSeekRequest,
     MediaStatus, PairTicket, PhoneNotification, PhoneTelemetry, ShareFileRequest, StatusResponse,
-    ThemeAccent, DEFAULT_PORT,
+    sanitize_filename, ThemeAccent, DEFAULT_PORT,
 };
 use std::{
     env, fs,
@@ -361,6 +362,99 @@ pub fn extract_otp_code(text: &str) -> Option<String> {
     None
 }
 
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ScrcpyStatus {
+    pub scrcpy_installed: bool,
+    pub adb_installed: bool,
+    pub device_connected: bool,
+    pub device_label: String,
+}
+
+pub fn parse_adb_devices_output(raw: &str) -> Option<String> {
+    for line in raw.lines().skip(1) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let serial = parts.next()?;
+        let state = parts.next().unwrap_or("");
+        if state != "device" {
+            continue;
+        }
+        for tok in parts {
+            if let Some(model) = tok.strip_prefix("model:") {
+                let clean = model.replace('_', " ");
+                if !clean.is_empty() {
+                    return Some(clean);
+                }
+            }
+        }
+        return Some(serial.to_string());
+    }
+    None
+}
+
+pub fn check_scrcpy_status() -> ScrcpyStatus {
+    let scrcpy_installed = Command::new("scrcpy")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+
+    let adb_out = Command::new("adb").args(["devices", "-l"]).output().ok();
+    let adb_installed = adb_out.as_ref().map(|o| o.status.success()).unwrap_or(false);
+    let device_label = adb_out
+        .as_ref()
+        .filter(|o| o.status.success())
+        .and_then(|o| parse_adb_devices_output(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default();
+
+    ScrcpyStatus {
+        scrcpy_installed,
+        adb_installed,
+        device_connected: !device_label.is_empty(),
+        device_label,
+    }
+}
+
+pub fn launch_scrcpy() -> Result<String, String> {
+    let st = check_scrcpy_status();
+    if !st.scrcpy_installed {
+        return Err("scrcpy no está instalado (sudo pacman -Syu scrcpy)".to_string());
+    }
+    if !st.device_connected {
+        return Err("Conecta tu teléfono por USB (depuración USB) o ADB Wi-Fi".to_string());
+    }
+    Command::new("scrcpy")
+        .args([
+            "--window-title",
+            "Maca Phone Mirror",
+            "--stay-awake",
+            "--window-borderless",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("No se pudo abrir scrcpy: {}", e))?;
+    Ok(st.device_label)
+}
+
+pub fn delete_incoming_file(name: &str) -> Result<(), String> {
+    let clean = sanitize_filename(name).ok_or_else(|| "Nombre de archivo inválido".to_string())?;
+    let st = fetch_status()?;
+    let base = fs::canonicalize(&st.incoming_dir).map_err(|e| e.to_string())?;
+    let target = fs::canonicalize(base.join(&clean)).map_err(|_| "Archivo no encontrado".to_string())?;
+    if !target.starts_with(&base) || !target.is_file() {
+        return Err("Ruta fuera de Descargas/MacaConnect".to_string());
+    }
+    fs::remove_file(&target).map_err(|e| format!("No se pudo eliminar: {}", e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,5 +470,16 @@ mod tests {
         assert_eq!(extract_otp_code("Tu código de verificación es 482910."), Some("482910".to_string()));
         assert_eq!(extract_otp_code("Google verification code: G-904128"), Some("904128".to_string()));
         assert_eq!(extract_otp_code("Nos vemos a las 2026 en casa"), None);
+    }
+
+    #[test]
+    fn parses_adb_connected_device_model() {
+        let sample = "List of devices attached
+R5CX40ABCD1	device usb:1-2 product:a35x model:SM_A356E device:a35x
+";
+        assert_eq!(parse_adb_devices_output(sample), Some("SM A356E".to_string()));
+        assert_eq!(parse_adb_devices_output("List of devices attached
+
+"), None);
     }
 }

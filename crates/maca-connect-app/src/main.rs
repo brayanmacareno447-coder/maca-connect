@@ -5,11 +5,16 @@ use maca_connect_proto::{
     PhoneTelemetry, StatusResponse, ThemeAccent,
 };
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    DragDropEvent, Emitter, Manager, WindowEvent,
+    DragDropEvent, Emitter, LogicalSize, Manager, Size, State, WindowEvent,
 };
+
+struct AppModeState {
+    compact: AtomicBool,
+}
 
 #[derive(Serialize)]
 struct DashboardSnapshot {
@@ -23,12 +28,16 @@ struct DashboardSnapshot {
     clipboard: Vec<ClipboardEntry>,
     media: Option<MediaStatus>,
     theme: ThemeAccent,
+    scrcpy: daemon::ScrcpyStatus,
+    compact_mode: bool,
 }
 
 #[tauri::command]
-async fn cmd_snapshot() -> Result<DashboardSnapshot, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+async fn cmd_snapshot(mode: State<'_, AppModeState>) -> Result<DashboardSnapshot, String> {
+    let compact_mode = mode.compact.load(Ordering::Relaxed);
+    tauri::async_runtime::spawn_blocking(move || {
         let port = daemon::daemon_port();
+        let scrcpy = daemon::check_scrcpy_status();
         let theme = daemon::fetch_theme().unwrap_or(ThemeAccent {
             primary: "#7aa2f7".into(),
             secondary: "#bb9af7".into(),
@@ -49,6 +58,8 @@ async fn cmd_snapshot() -> Result<DashboardSnapshot, String> {
                 clipboard: daemon::fetch_clipboard_history().unwrap_or_default(),
                 media: daemon::fetch_media().ok(),
                 theme,
+                scrcpy,
+                compact_mode,
             },
             Err(e) => DashboardSnapshot {
                 daemon_port: port,
@@ -64,6 +75,8 @@ async fn cmd_snapshot() -> Result<DashboardSnapshot, String> {
                 clipboard: Vec::new(),
                 media: None,
                 theme,
+                scrcpy,
+                compact_mode,
             },
         }
     })
@@ -109,6 +122,13 @@ async fn cmd_unshare_file(name: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn cmd_delete_incoming_file(name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::delete_incoming_file(&name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn cmd_clear_notifications() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(daemon::clear_notifications)
         .await
@@ -127,6 +147,32 @@ async fn cmd_media_action(action: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || daemon::run_media_action(&action))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_media_seek(position_secs: f64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::seek_media(position_secs))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_copy_image_clipboard(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::copy_image_to_clipboard(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_launch_scrcpy() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(daemon::launch_scrcpy)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cmd_extract_otp(text: String) -> Option<String> {
+    daemon::extract_otp_code(&text)
 }
 
 #[tauri::command]
@@ -151,27 +197,25 @@ fn cmd_open_file(path: String) {
 }
 
 #[tauri::command]
+fn cmd_set_compact_mode(
+    compact: bool,
+    window: tauri::WebviewWindow,
+    mode: State<'_, AppModeState>,
+) {
+    mode.compact.store(compact, Ordering::Relaxed);
+    if compact {
+        let _ = window.unmaximize();
+        let _ = window.set_size(Size::Logical(LogicalSize::new(392.0, 620.0)));
+    } else {
+        let _ = window.set_size(Size::Logical(LogicalSize::new(1080.0, 680.0)));
+        let _ = window.center();
+    }
+    let _ = window.emit("maca-compact", compact);
+}
+
+#[tauri::command]
 fn cmd_hide_to_tray(window: tauri::WebviewWindow) {
     let _ = window.hide();
-}
-
-#[tauri::command]
-async fn cmd_media_seek(position_secs: f64) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || daemon::seek_media(position_secs))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn cmd_copy_image_clipboard(path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || daemon::copy_image_to_clipboard(&path))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn cmd_extract_otp(text: String) -> Option<String> {
-    daemon::extract_otp_code(&text)
 }
 
 #[tauri::command]
@@ -199,13 +243,26 @@ fn cmd_quit_app(app: tauri::AppHandle) {
 }
 
 fn main() {
+    let start_compact = std::env::args().any(|a| a == "--popover" || a == "--compact");
+
     tauri::Builder::default()
-        .setup(|app| {
+        .manage(AppModeState {
+            compact: AtomicBool::new(start_compact),
+        })
+        .setup(move |app| {
+            if start_compact {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.set_size(Size::Logical(LogicalSize::new(392.0, 620.0)));
+                    let _ = w.center();
+                }
+            }
+
             let show_i = MenuItem::with_id(app, "show", "Abrir Maca Connect", true, None::<&str>)?;
+            let compact_i = MenuItem::with_id(app, "compact", "Modo rápido compacto", true, None::<&str>)?;
             let qr_i = MenuItem::with_id(app, "qr", "Emparejar código QR", true, None::<&str>)?;
             let dir_i = MenuItem::with_id(app, "dir", "Abrir carpeta Descargas", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &qr_i, &dir_i, &quit_i])?;
+            let menu = Menu::with_items(app, &[&show_i, &compact_i, &qr_i, &dir_i, &quit_i])?;
 
             let mut tray = TrayIconBuilder::new()
                 .menu(&menu)
@@ -214,9 +271,24 @@ fn main() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(w) = app.get_webview_window("main") {
+                            let st = app.state::<AppModeState>();
+                            st.compact.store(false, Ordering::Relaxed);
+                            let _ = w.set_size(Size::Logical(LogicalSize::new(1080.0, 680.0)));
                             let _ = w.show();
                             let _ = w.unminimize();
                             let _ = w.set_focus();
+                            let _ = w.emit("maca-compact", false);
+                        }
+                    }
+                    "compact" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let st = app.state::<AppModeState>();
+                            st.compact.store(true, Ordering::Relaxed);
+                            let _ = w.unmaximize();
+                            let _ = w.set_size(Size::Logical(LogicalSize::new(392.0, 620.0)));
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                            let _ = w.emit("maca-compact", true);
                         }
                     }
                     "qr" => {
@@ -224,7 +296,7 @@ fn main() {
                             let _ = w.show();
                             let _ = w.unminimize();
                             let _ = w.set_focus();
-                            let _ = w.emit("maca-nav", "pair");
+                            let _ = w.emit("maca-nav", "devices");
                         }
                     }
                     "dir" => {
@@ -299,16 +371,19 @@ fn main() {
             cmd_revoke_device,
             cmd_pick_and_share,
             cmd_unshare_file,
+            cmd_delete_incoming_file,
             cmd_clear_notifications,
             cmd_set_clipboard,
             cmd_media_action,
+            cmd_media_seek,
+            cmd_copy_image_clipboard,
+            cmd_launch_scrcpy,
+            cmd_extract_otp,
             cmd_start_daemon,
             cmd_open_folder,
             cmd_open_file,
+            cmd_set_compact_mode,
             cmd_hide_to_tray,
-            cmd_media_seek,
-            cmd_copy_image_clipboard,
-            cmd_extract_otp,
             cmd_win_minimize,
             cmd_win_toggle_maximize,
             cmd_win_start_drag,
