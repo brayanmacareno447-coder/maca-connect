@@ -76,6 +76,30 @@ pub struct MediaActionRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaSeekRequest {
+    pub position_secs: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThemeAccent {
+    pub primary: String,
+    pub secondary: String,
+    pub cyan: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MacroItem {
+    pub id: String,
+    pub label: String,
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunMacroRequest {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaStatus {
     pub status: String,
     pub title: String,
@@ -88,6 +112,10 @@ pub struct MediaStatus {
     pub volume_percent: u8,
     #[serde(default)]
     pub muted: bool,
+    #[serde(default)]
+    pub position_secs: f64,
+    #[serde(default)]
+    pub length_secs: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -188,6 +216,10 @@ pub enum WsEvent {
     FilesUpdated,
     ClipboardUpdated {
         preview: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        source: String,
     },
     MediaUpdated {
         status: String,
@@ -197,6 +229,10 @@ pub enum WsEvent {
         has_local_art: bool,
         volume_percent: u8,
         muted: bool,
+        #[serde(default)]
+        position_secs: f64,
+        #[serde(default)]
+        length_secs: f64,
     },
 }
 

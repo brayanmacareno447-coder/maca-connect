@@ -1,3 +1,4 @@
+mod audio;
 mod input;
 mod screen;
 mod system;
@@ -17,9 +18,10 @@ use input::{press_key, run_gesture, type_text, InputEngine};
 use maca_connect_proto::{
     hex_encode, is_valid_http_url, sanitize_filename, ClipboardEntry, ClipboardPayload, FileEntry,
     GestureRequest, KeyboardKeyRequest, KeyboardTextRequest, LevelRequest, MediaActionRequest,
-    MediaStatus, NightLightRequest, NotifyRequest, OpenUrlRequest, PairExchangeRequest,
-    PairExchangeResponse, PairTicket, PairedDevice, PowerActionRequest, PublicDevice,
-    ScreenshotResponse, ShareFileRequest, StatusResponse, SystemStats, UploadResponse,
+    MacroItem, MediaSeekRequest, MediaStatus, NightLightRequest, NotifyRequest, OpenUrlRequest,
+    PairExchangeRequest, PairExchangeResponse, PairTicket, PairedDevice, PowerActionRequest,
+    PublicDevice, RunMacroRequest, ScreenshotResponse, ShareFileRequest, StatusResponse,
+    SystemStats, ThemeAccent, UploadResponse,
     WsClientCommand, WsEvent, DEFAULT_PORT, MDNS_SERVICE_TYPE,
 };
 use mdns_sd::{ServiceDaemon, ServiceInfo};
@@ -40,8 +42,9 @@ use std::{
 };
 use system::{
     capture_screenshot, current_local_art_path, desktop_env_cmd, exec_media_action,
-    exec_power_action, open_url_in_browser, read_media_status, ring_pc, send_desktop_notify,
-    set_volume_percent, SystemMonitor,
+    exec_power_action, list_stream_deck_macros, open_url_in_browser, read_maca_theme_accent,
+    read_media_status, read_pc_clipboard, ring_pc, run_stream_deck_macro, seek_media_position,
+    send_desktop_notify, set_volume_percent, SystemMonitor,
 };
 use tokio::{
     io::AsyncWriteExt,
@@ -229,6 +232,8 @@ fn broadcast_media(state: &AppState) {
             has_local_art: m.has_local_art,
             volume_percent: m.volume_percent,
             muted: m.muted,
+            position_secs: m.position_secs,
+            length_secs: m.length_secs,
         },
     );
 }
@@ -376,6 +381,26 @@ async fn pwa_manifest() -> impl IntoResponse {
     )
 }
 
+async fn app_css() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        web_ui::APP_CSS,
+    )
+}
+
+async fn app_js() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        web_ui::APP_JS,
+    )
+}
+
 async fn app_icon_svg() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")],
@@ -515,6 +540,72 @@ async fn api_ws(
         return Err(StatusCode::UNAUTHORIZED);
     }
     Ok(ws.on_upgrade(move |socket| handle_ws(socket, state, true)))
+}
+
+async fn api_list_audio_sinks(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<audio::AudioSink>>, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let sinks = tokio::task::spawn_blocking(audio::list_audio_sinks)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(sinks))
+}
+
+async fn api_set_audio_sink(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<audio::SetSinkRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let name = req.name;
+    let ok = tokio::task::spawn_blocking(move || audio::set_default_sink(&name))
+        .await
+        .unwrap_or(false);
+    if ok { Ok(StatusCode::NO_CONTENT) } else { Err(StatusCode::BAD_REQUEST) }
+}
+
+async fn api_audio_spectrum_ws(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(q): Query<TokenQuery>,
+    ws: WebSocketUpgrade,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !is_authorized(&state, &headers, q.token.as_deref()).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(ws.on_upgrade(handle_audio_spectrum_ws))
+}
+
+async fn handle_audio_spectrum_ws(mut socket: WebSocket) {
+    let mut handle = match audio::spawn_spectrum_stream() {
+        Ok(h) => h,
+        Err(_) => return,
+    };
+    loop {
+        tokio::select! {
+            changed = handle.rx.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                let bands = *handle.rx.borrow_and_update();
+                if socket.send(Message::Binary(bands.to_vec().into())).await.is_err() {
+                    break;
+                }
+            }
+            incoming = socket.recv() => {
+                match incoming {
+                    Some(Ok(Message::Close(_))) | None => break,
+                    _ => {}
+                }
+            }
+        }
+    }
 }
 
 async fn api_screen_ws(
@@ -692,7 +783,11 @@ async fn api_system_stats(
     if !is_authorized(&state, &headers, None).await {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    Ok(Json(state.sys.stats()))
+    let st = state.clone();
+    let stats = tokio::task::spawn_blocking(move || st.sys.stats())
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(stats))
 }
 
 async fn api_set_volume(
@@ -860,12 +955,8 @@ async fn api_get_clipboard(
     if !is_authorized(&state, &headers, None).await {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let text = desktop_env_cmd("xclip")
-        .args(["-o", "-selection", "clipboard"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
+    let text = tokio::task::spawn_blocking(read_pc_clipboard)
+        .await
         .unwrap_or_default();
     push_clip_history(&state, &text, "pc").await;
     Ok(Json(ClipboardPayload { text }))
@@ -895,6 +986,8 @@ async fn api_set_clipboard(
         &state,
         &WsEvent::ClipboardUpdated {
             preview: payload.text.chars().take(60).collect(),
+            text: payload.text.chars().take(4000).collect(),
+            source: "phone".to_string(),
         },
     );
     Ok(StatusCode::NO_CONTENT)
@@ -918,7 +1011,10 @@ async fn api_get_media(
     if !is_authorized(&state, &headers, None).await {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    Ok(Json(read_media_status()))
+    let m = tokio::task::spawn_blocking(read_media_status)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(m))
 }
 
 async fn api_media_art(
@@ -947,6 +1043,98 @@ async fn api_media_art(
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok((h, bytes))
+}
+
+async fn api_theme(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<ThemeAccent>, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let theme = tokio::task::spawn_blocking(read_maca_theme_accent)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(theme))
+}
+
+async fn api_media_seek(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<MediaSeekRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let pos = req.position_secs;
+    let ok = tokio::task::spawn_blocking(move || seek_media_position(pos))
+        .await
+        .unwrap_or(false);
+    if !ok {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let st = state.clone();
+    let _ = tokio::task::spawn_blocking(move || broadcast_media(&st)).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn api_list_macros(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<MacroItem>>, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    Ok(Json(list_stream_deck_macros()))
+}
+
+async fn api_run_macro(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<RunMacroRequest>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_authorized(&state, &headers, None).await {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let id = req.id;
+    let ok = tokio::task::spawn_blocking(move || run_stream_deck_macro(&id))
+        .await
+        .unwrap_or(false);
+    if ok { Ok(StatusCode::NO_CONTENT) } else { Err(StatusCode::BAD_REQUEST) }
+}
+
+async fn clipboard_watch_loop(state: Arc<AppState>) {
+    let mut last_seen = String::new();
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        if state.events_tx.receiver_count() == 0 {
+            continue;
+        }
+        let current = tokio::task::spawn_blocking(read_pc_clipboard)
+            .await
+            .unwrap_or_default();
+        let trimmed = current.trim();
+        if trimmed.is_empty() || trimmed == last_seen {
+            continue;
+        }
+        last_seen = trimmed.to_string();
+        let already_top = {
+            let hist = state.clip_history.read().await;
+            hist.first().map(|e| e.text.as_str()) == Some(trimmed)
+        };
+        if already_top {
+            continue;
+        }
+        push_clip_history(&state, trimmed, "pc").await;
+        broadcast_event(
+            &state,
+            &WsEvent::ClipboardUpdated {
+                preview: trimmed.chars().take(60).collect(),
+                text: trimmed.chars().take(4000).collect(),
+                source: "pc".to_string(),
+            },
+        );
+    }
 }
 
 async fn api_media_action(
@@ -1171,6 +1359,8 @@ async fn main() {
         .route("/", get(index_html))
         .route("/manifest.webmanifest", get(pwa_manifest))
         .route("/icon.svg", get(app_icon_svg))
+        .route("/app.css", get(app_css))
+        .route("/app.js", get(app_js))
         .route("/local/status", get(local_status))
         .route("/local/pair", post(local_create_pair))
         .route("/local/devices/{id}", delete(local_revoke_device))
@@ -1179,6 +1369,8 @@ async fn main() {
         .route("/local/ws", get(local_ws))
         .route("/api/ws", get(api_ws))
         .route("/api/screen/ws", get(api_screen_ws))
+        .route("/api/audio/sinks", get(api_list_audio_sinks).post(api_set_audio_sink))
+        .route("/api/audio/spectrum/ws", get(api_audio_spectrum_ws))
         .route("/api/pair/exchange", post(api_pair_exchange))
         .route("/api/status", get(api_status))
         .route("/api/system/stats", get(api_system_stats))
@@ -1197,6 +1389,10 @@ async fn main() {
         .route("/api/clipboard/history", get(api_clipboard_history))
         .route("/api/media", get(api_get_media).post(api_media_action))
         .route("/api/media/art", get(api_media_art))
+        .route("/api/media/seek", post(api_media_seek))
+        .route("/api/theme", get(api_theme))
+        .route("/api/macros", get(api_list_macros))
+        .route("/api/macros/run", post(api_run_macro))
         .route("/api/notify", post(api_notify))
         .route("/api/files", get(api_list_files))
         .route("/api/files/shared/{name}", delete(api_delete_shared))

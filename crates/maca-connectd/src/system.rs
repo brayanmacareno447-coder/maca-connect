@@ -1,5 +1,5 @@
 use crate::input::query_screen_size;
-use maca_connect_proto::{MediaStatus, ScreenshotResponse, SystemStats};
+use maca_connect_proto::{MacroItem, MediaStatus, ScreenshotResponse, SystemStats, ThemeAccent};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -380,6 +380,9 @@ pub fn read_media_status() -> MediaStatus {
     };
     let (volume_percent, muted) = read_volume_and_mute();
 
+    let position_secs = run_pc(&["position"]).parse::<f64>().unwrap_or(0.0).max(0.0);
+    let length_secs = parse_mpris_length_secs(&run_pc(&["metadata", "mpris:length"]));
+
     MediaStatus {
         status: run_pc(&["status"]),
         title: run_pc(&["metadata", "xesam:title"]),
@@ -388,6 +391,8 @@ pub fn read_media_status() -> MediaStatus {
         has_local_art,
         volume_percent,
         muted,
+        position_secs,
+        length_secs,
     }
 }
 
@@ -563,6 +568,141 @@ pub fn capture_screenshot(dest: &Path) -> Result<ScreenshotResponse, String> {
     })
 }
 
+
+pub fn parse_mpris_length_secs(raw: &str) -> f64 {
+    raw.trim()
+        .parse::<u64>()
+        .map(|us| (us as f64) / 1_000_000.0)
+        .unwrap_or(0.0)
+        .max(0.0)
+}
+
+pub fn seek_media_position(position_secs: f64) -> bool {
+    if !position_secs.is_finite() || position_secs < 0.0 {
+        return false;
+    }
+    let val = format!("{:.2}", position_secs.clamp(0.0, 86_400.0));
+    Command::new("playerctl")
+        .args(["position", &val])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+pub fn read_pc_clipboard() -> String {
+    desktop_env_cmd("xclip")
+        .args(["-o", "-selection", "clipboard"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .unwrap_or_default()
+}
+
+fn is_valid_hex_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+pub fn read_maca_theme_accent() -> ThemeAccent {
+    let default_theme = ThemeAccent {
+        primary: "#7aa2f7".to_string(),
+        secondary: "#bb9af7".to_string(),
+        cyan: "#7dcfff".to_string(),
+    };
+    let home = env::var("HOME").unwrap_or_default();
+    let p = PathBuf::from(home).join(".config/maca/settings_state.json");
+    let Ok(txt) = fs::read_to_string(p) else {
+        return default_theme;
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) else {
+        return default_theme;
+    };
+
+    for key in ["custom_accent", "accent_color", "accent_hex"] {
+        if let Some(hex) = v.get(key).and_then(|x| x.as_str()) {
+            if is_valid_hex_color(hex) {
+                return ThemeAccent {
+                    primary: hex.to_string(),
+                    secondary: "#bb9af7".to_string(),
+                    cyan: hex.to_string(),
+                };
+            }
+        }
+    }
+
+    match v.get("accent_palette").and_then(|x| x.as_str()).unwrap_or("") {
+        "cyan" | "ocean" => ThemeAccent { primary: "#38bdf8".into(), secondary: "#818cf8".into(), cyan: "#7dd3fc".into() },
+        "purple" | "violet" => ThemeAccent { primary: "#a78bfa".into(), secondary: "#f472b6".into(), cyan: "#c4b5fd".into() },
+        "emerald" | "green" => ThemeAccent { primary: "#34d399".into(), secondary: "#38bdf8".into(), cyan: "#6ee7b7".into() },
+        "rose" | "red" => ThemeAccent { primary: "#fb7185".into(), secondary: "#c084fc".into(), cyan: "#fda4af".into() },
+        "amber" | "orange" => ThemeAccent { primary: "#fbbf24".into(), secondary: "#fb7185".into(), cyan: "#fde68a".into() },
+        _ => default_theme,
+    }
+}
+
+pub fn list_stream_deck_macros() -> Vec<MacroItem> {
+    vec![
+        MacroItem { id: "files".into(), label: "Archivos".into(), icon: "folder".into() },
+        MacroItem { id: "settings".into(), label: "Ajustes".into(), icon: "sliders".into() },
+        MacroItem { id: "store".into(), label: "Tienda".into(), icon: "bag".into() },
+        MacroItem { id: "terminal".into(), label: "Terminal".into(), icon: "terminal".into() },
+        MacroItem { id: "mic_mute".into(), label: "Micrófono".into(), icon: "mic".into() },
+        MacroItem { id: "ws_prev".into(), label: "Espacio ←".into(), icon: "left".into() },
+        MacroItem { id: "ws_next".into(), label: "Espacio →".into(), icon: "right".into() },
+        MacroItem { id: "screenshot".into(), label: "Capturar".into(), icon: "camera".into() },
+    ]
+}
+
+fn spawn_detached(bin: &str, args: &[&str]) -> bool {
+    desktop_env_cmd(bin)
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .is_ok()
+}
+
+pub fn run_stream_deck_macro(id: &str) -> bool {
+    match id {
+        "files" => spawn_detached("/usr/local/bin/maca-files", &[]),
+        "settings" => spawn_detached("/usr/local/bin/maca-settings", &[]),
+        "store" => spawn_detached("/usr/local/bin/maca-store", &[]),
+        "terminal" => {
+            for term in ["alacritty", "kitty", "wezterm", "xfce4-terminal", "xterm"] {
+                if spawn_detached(term, &[]) {
+                    return true;
+                }
+            }
+            false
+        }
+        "mic_mute" => Command::new("pactl")
+            .args(["set-source-mute", "@DEFAULT_SOURCE@", "toggle"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false),
+        "ws_prev" => desktop_env_cmd("i3-msg")
+            .args(["workspace", "prev"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false),
+        "ws_next" => desktop_env_cmd("i3-msg")
+            .args(["workspace", "next"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false),
+        "screenshot" => spawn_detached("/usr/local/bin/maca-screenshot", &[]),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,5 +710,13 @@ mod tests {
     #[test]
     fn decodes_file_urls_with_spaces() {
         assert_eq!(percent_decode("/tmp/Mi%20Portada%2001.jpg"), "/tmp/Mi Portada 01.jpg");
+    }
+
+    #[test]
+    fn parses_mpris_length_and_macros() {
+        assert!((parse_mpris_length_secs("215000000") - 215.0).abs() < 0.01);
+        assert_eq!(parse_mpris_length_secs("invalido"), 0.0);
+        assert!(!list_stream_deck_macros().is_empty());
+        assert!(!run_stream_deck_macro("rm -rf /"));
     }
 }

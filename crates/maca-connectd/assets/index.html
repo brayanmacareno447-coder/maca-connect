@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#05070f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
+<title>Maca Connect</title>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="brand-row">
+      <img src="/icon.svg" alt="Maca Connect">
+      <div>
+        <div class="brand">Maca Connect</div>
+        <div class="sub" id="host-sub">Conectando...</div>
+      </div>
+    </div>
+    <span class="pill off" id="conn-pill"><span class="dot"></span><span id="conn-txt">Sin enlazar</span></span>
+  </div>
+
+  <div class="card hidden" id="pair-card">
+    <div class="card-head"><h2>Emparejar teléfono</h2><span class="badge">Wi-Fi local</span></div>
+    <div class="sub">Abre <b>Maca Connect</b> en tu PC (o ejecuta <b>maca-connect pair</b>) e introduce el PIN de 6 dígitos.</div>
+    <input type="text" id="pin-input" placeholder="PIN de 6 dígitos" inputmode="numeric">
+    <input type="text" id="dev-name" placeholder="Nombre de este teléfono">
+    <button class="primary" onclick="doPairManual()">Enlazar ahora</button>
+  </div>
+
+  <div id="app-body" class="hidden">
+    <!-- TAB 1: INICIO (BENTO OBSIDIAN) -->
+    <div class="tab-pane" id="tab-home" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="card">
+        <div class="card-head"><h2>Telemetría en vivo</h2><span class="badge" id="bat-badge">AC</span></div>
+        <div class="rings-grid">
+          <div class="ring-card">
+            <div class="ring-wrap">
+              <svg viewBox="0 0 56 56"><circle class="ring-bg" cx="28" cy="28" r="24"/><circle class="ring-fg" id="ring-cpu" stroke="var(--cyan)" cx="28" cy="28" r="24"/></svg>
+              <div class="ring-val" id="st-cpu">--%</div>
+            </div>
+            <div class="ring-lbl">CPU</div>
+          </div>
+          <div class="ring-card">
+            <div class="ring-wrap">
+              <svg viewBox="0 0 56 56"><circle class="ring-bg" cx="28" cy="28" r="24"/><circle class="ring-fg" id="ring-ram" stroke="var(--accent)" cx="28" cy="28" r="24"/></svg>
+              <div class="ring-val" id="st-ram">--</div>
+            </div>
+            <div class="ring-lbl">RAM</div>
+          </div>
+          <div class="ring-card">
+            <div class="ring-wrap">
+              <svg viewBox="0 0 56 56"><circle class="ring-bg" cx="28" cy="28" r="24"/><circle class="ring-fg" id="ring-temp" stroke="var(--accent2)" cx="28" cy="28" r="24"/></svg>
+              <div class="ring-val" id="st-temp">--°</div>
+            </div>
+            <div class="ring-lbl">Temp</div>
+          </div>
+          <div class="ring-card">
+            <div class="ring-wrap">
+              <svg viewBox="0 0 56 56"><circle class="ring-bg" cx="28" cy="28" r="24"/><circle class="ring-fg" id="ring-bat" stroke="var(--ok)" cx="28" cy="28" r="24"/></svg>
+              <div class="ring-val" id="st-bat">AC</div>
+            </div>
+            <div class="ring-lbl">Energía</div>
+          </div>
+        </div>
+
+        <div class="bento-quick">
+          <button class="bento-hero" onclick="switchTab('screen')">
+            <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+            <div><b>Ver PC en vivo</b><span>Control táctil directo</span></div>
+          </button>
+          <button class="qbtn" onclick="takeScreenshot(true)">
+            <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            Captura
+          </button>
+          <button class="qbtn" onclick="ringPc()">
+            <svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            Sonar
+          </button>
+          <button class="qbtn" onclick="switchTab('music')">
+            <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            Estudio
+          </button>
+          <button class="qbtn" onclick="askPower('lock', '¿Bloquear la pantalla de tu PC?')">
+            <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            Bloquear
+          </button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Mini Stream Deck</h2><span class="badge">Maca OS</span></div>
+        <div class="deck-grid" id="deck-grid"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Portapapeles vivo</h2><span class="badge">Sincro Auto</span></div>
+        <textarea id="clip-box" placeholder="Copia algo en tu PC o escribe aquí para sincronizar al instante..."></textarea>
+        <div class="row">
+          <button class="primary" onclick="sendClipboard()">Enviar al PC</button>
+          <button onclick="pullClipboard()">Traer del PC</button>
+        </div>
+        <div class="clip-hist" id="clip-hist"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Abrir enlace o enviar aviso</h2></div>
+        <div class="row">
+          <input type="url" id="url-box" placeholder="https://youtube.com/..." style="flex:2;">
+          <button class="primary" style="flex:0 0 88px;" onclick="openUrlOnPc()">Abrir</button>
+        </div>
+        <div class="row">
+          <input type="text" id="notif-text" placeholder="Mensaje rápido para el escritorio..." style="flex:2;">
+          <button style="flex:0 0 88px;" onclick="sendNotify()">Aviso</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: PANTALLA REMOTA -->
+    <div class="tab-pane hidden" id="tab-screen" style="display:flex;flex-direction:column;gap:11px;">
+      <div class="card" style="padding:13px;">
+        <div class="card-head">
+          <h2>Pantalla del PC en vivo</h2>
+          <span class="badge" id="scr-status">En pausa</span>
+        </div>
+        <div class="screen-shell" id="screen-shell">
+          <div class="screen-hud">
+            <div class="hud-pill" id="scr-fps">En espera</div>
+            <div class="hud-actions">
+              <button class="hud-btn" onclick="toggleFsKb()">⌨️</button>
+              <button class="hud-btn" onclick="toggleScreenMode()" id="hud-mode-btn">Táctil</button>
+              <button class="hud-btn" onclick="toggleScreenFullscreen()" id="hud-fs-btn">⛶</button>
+            </div>
+          </div>
+          <canvas id="remote-canvas" width="1280" height="720"></canvas>
+          <div class="screen-placeholder" id="scr-placeholder">
+            <div style="font-size:15px;font-weight:700;">Controla tu escritorio desde aquí</div>
+            <div class="sub">Toca para hacer clic, mantén para clic derecho o gira a pantalla completa.</div>
+            <button class="primary" style="flex:0;padding:11px 22px;" onclick="startScreenStream()">Conectar pantalla en vivo</button>
+          </div>
+          <div class="fs-kb-bar hidden" id="fs-kb-bar">
+            <div class="row">
+              <input type="text" id="fs-kb-input" placeholder="Escribir en tu PC..." style="flex:2;">
+              <button class="primary" style="flex:0 0 78px;" onclick="sendFsText()">Enviar</button>
+              <button style="flex:0 0 42px;min-width:0;" onclick="toggleFsKb()">✕</button>
+            </div>
+            <div class="key-bar">
+              <button class="key-chip" onclick="sendKey('enter')">Enter</button>
+              <button class="key-chip" onclick="sendKey('backspace')">⌫</button>
+              <button class="key-chip" onclick="sendKey('escape')">Esc</button>
+              <button class="key-chip" onclick="sendKey('super')">Super</button>
+              <button class="key-chip" onclick="sendKey('alt_tab')">Alt+Tab</button>
+              <button class="key-chip" onclick="sendKey('copy')">Ctrl+C</button>
+              <button class="key-chip" onclick="sendKey('paste')">Ctrl+V</button>
+            </div>
+          </div>
+        </div>
+        <div class="row">
+          <button class="primary" id="scr-toggle-btn" onclick="toggleScreenStream()">Conectar</button>
+          <button onclick="toggleScreenFullscreen()">Pantalla completa</button>
+        </div>
+        <div class="seg" id="scr-mode-seg">
+          <button class="active" data-mode="touch" onclick="setScreenMode('touch')">Toque directo</button>
+          <button data-mode="cursor" onclick="setScreenMode('cursor')">Modo cursor</button>
+        </div>
+        <div class="seg" id="scr-qual-seg">
+          <button data-q="fast" onclick="setScreenQuality('fast')">Fluido (720p)</button>
+          <button class="active" data-q="balanced" onclick="setScreenQuality('balanced')">Equilibrado</button>
+          <button data-q="hd" onclick="setScreenQuality('hd')">Nítido (HD)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: TRACKPAD -->
+    <div class="tab-pane hidden" id="tab-mouse" style="display:flex;flex-direction:column;gap:10px;">
+      <div class="card" style="padding:13px;">
+        <div class="card-head">
+          <h2>Trackpad multitáctil</h2>
+          <div style="display:flex;gap:6px;">
+            <button style="flex:0;min-width:0;padding:5px 10px;font-size:11px;" onclick="toggleKeyboard()">Teclado</button>
+            <button style="flex:0;min-width:0;padding:5px 10px;font-size:11px;" onclick="openPresentation()">Presentar</button>
+          </div>
+        </div>
+        <div class="touchpad" id="touchpad">
+          <div class="pad-badge" id="pad-badge">Listo</div>
+          <div class="pad-hints">
+            <b>1 dedo</b> mover · <b>1 toque</b> clic izq. · <b>doble toque</b> arrastrar<br>
+            <b>2 dedos</b> clic der. y scroll con inercia<br>
+            <b>3 dedos</b> ←/→ escritorios · ↑ pantalla completa · ↓ cambiar app
+          </div>
+        </div>
+        <div class="pad-clicks">
+          <button class="pad-btn" onclick="padClick(1)">Clic izquierdo</button>
+          <button class="pad-btn" onclick="padClick(3)">Clic derecho</button>
+        </div>
+        <div class="slider-row">
+          <span>Velocidad</span>
+          <input type="range" id="sens-range" min="1.0" max="6.0" step="0.2" value="3.2">
+          <span class="slider-val" id="sens-label">3.2x</span>
+          <label class="chk"><input type="checkbox" id="nat-scroll" checked> Natural</label>
+        </div>
+      </div>
+
+      <div class="card hidden" id="kb-card">
+        <div class="card-head"><h2>Teclado y dictado por voz</h2><span class="badge">Directo al PC</span></div>
+        <div class="row">
+          <input type="text" id="kb-input" placeholder="Escribe o usa el micrófono de tu teclado..." style="flex:2;">
+          <button class="primary" style="flex:0 0 88px;" onclick="sendTypedText()">Escribir</button>
+        </div>
+        <div class="key-bar">
+          <button class="key-chip" onclick="sendKey('enter')">Enter ↵</button>
+          <button class="key-chip" onclick="sendKey('backspace')">⌫</button>
+          <button class="key-chip" onclick="sendKey('escape')">Esc</button>
+          <button class="key-chip" onclick="sendKey('tab')">Tab</button>
+          <button class="key-chip" onclick="sendKey('super')">Super</button>
+          <button class="key-chip" onclick="sendKey('left')">←</button>
+          <button class="key-chip" onclick="sendKey('up')">↑</button>
+          <button class="key-chip" onclick="sendKey('down')">↓</button>
+          <button class="key-chip" onclick="sendKey('right')">→</button>
+          <button class="key-chip" onclick="sendKey('copy')">Ctrl+C</button>
+          <button class="key-chip" onclick="sendKey('paste')">Ctrl+V</button>
+          <button class="key-chip" onclick="sendKey('undo')">Ctrl+Z</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: ESTUDIO MUSICAL REACTIVO -->
+    <div class="tab-pane hidden" id="tab-music" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="music-studio" id="music-studio">
+        <div class="music-aura" id="media-bg"></div>
+        <div class="music-content">
+          <div class="card-head">
+            <span class="badge" id="media-state">Detenido</span>
+            <button style="flex:0;min-width:0;padding:5px 11px;font-size:11px;" onclick="openStandby()">Desk StandBy</button>
+          </div>
+          <div class="art-stage">
+            <div class="art-halo"></div>
+            <img id="media-cover" class="studio-cover" alt="Carátula">
+            <div id="media-fallback" class="studio-fallback">
+              <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            </div>
+          </div>
+          <div class="studio-meta">
+            <div class="studio-title" id="media-title">Sin reproducción activa</div>
+            <div class="studio-artist" id="media-artist">Abre Spotify, YouTube o VLC en tu PC</div>
+          </div>
+          <canvas id="spectrum-canvas" width="480" height="84"></canvas>
+          <div class="scrub-wrap">
+            <input type="range" id="seek-range" min="0" max="100" step="0.5" value="0" oninput="onSeekDrag(this.value)" onchange="onSeekCommit(this.value)">
+            <div class="scrub-times"><span id="seek-cur">0:00</span><span id="seek-len">0:00</span></div>
+          </div>
+          <div class="transport-row">
+            <button class="t-btn" onclick="mediaCmd('previous')" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+            <button class="t-btn play-big" id="studio-play-btn" onclick="mediaCmd('play-pause')" aria-label="Play/Pausa"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+            <button class="t-btn" onclick="mediaCmd('next')" aria-label="Siguiente"><svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
+          </div>
+          <div class="slider-row">
+            <span>Volumen</span>
+            <input type="range" id="vol-range" min="0" max="100" step="1" value="50" oninput="onVolInput(this.value)">
+            <span class="slider-val" id="vol-label">50%</span>
+            <button style="flex:0;min-width:42px;padding:7px;" onclick="mediaCmd('vol-mute')" id="mute-btn">🔇</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Salida de audio del PC</h2><span class="badge">PipeWire</span></div>
+        <select id="sink-select" onchange="onSinkChange(this.value)">
+          <option value="">Cargando dispositivos de audio...</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- TAB 5: CENTRO (ARCHIVOS + CONTROL PC) -->
+    <div class="tab-pane hidden" id="tab-center" style="display:flex;flex-direction:column;gap:12px;">
+      <div class="seg" id="center-seg">
+        <button class="active" data-sub="files" onclick="switchCenterSub('files')">Archivos y Captura</button>
+        <button data-sub="system" onclick="switchCenterSub('system')">Control del PC</button>
+      </div>
+
+      <div id="sub-files" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="card">
+          <div class="card-head"><h2>Enviar archivos al PC</h2><span class="badge">Múltiple</span></div>
+          <label class="file-label primary">
+            Elegir fotos, videos o documentos
+            <input type="file" id="file-input" multiple onchange="uploadFiles(this)">
+          </label>
+          <div class="progress-wrap" id="prog-wrap"><div class="progress-fill" id="prog-fill"></div></div>
+          <div class="sub" id="upload-status">Se guardan en Descargas/MacaConnect.</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Captura instantánea del PC</h2><span class="badge" id="shot-meta">Listo</span></div>
+          <div class="row">
+            <button class="primary" onclick="takeScreenshot(false)">Capturar pantalla</button>
+            <a id="shot-dl" class="dl-link hidden" download="maca-captura.jpg" style="padding:11px 14px;">Guardar</a>
+          </div>
+          <img id="shot-img" class="shot-img" alt="Captura del PC">
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Compartidos desde tu PC</h2></div>
+          <div id="shared-list"></div>
+        </div>
+      </div>
+
+      <div id="sub-system" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="card">
+          <div class="card-head"><h2>Pantalla y sonido</h2></div>
+          <div class="slider-row">
+            <span>Brillo</span>
+            <input type="range" id="bri-range" min="15" max="100" step="1" value="100" oninput="onBriInput(this.value)">
+            <span class="slider-val" id="bri-label">100%</span>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <div style="font-size:14px;font-weight:700;">Luz nocturna</div>
+              <div class="sub">Reduce la luz azul de tu pantalla</div>
+            </div>
+            <input type="checkbox" id="night-toggle" onchange="toggleNightLight(this.checked)" style="width:22px;height:22px;accent-color:var(--accent);">
+          </div>
+          <button onclick="ringPc()">Hacer sonar el PC (Encontrar equipo)</button>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Energía y sesión</h2><span class="badge">Seguro</span></div>
+          <div class="power-grid">
+            <button onclick="askPower('lock', '¿Bloquear la pantalla de tu PC ahora?')">Bloquear</button>
+            <button onclick="askPower('suspend', '¿Suspender tu PC ahora?')">Suspender</button>
+            <button class="danger-btn" onclick="askPower('reboot', '¿Reiniciar tu PC? Se cerrarán las apps abiertas.')">Reiniciar</button>
+            <button class="danger-btn" onclick="askPower('poweroff', '¿Apagar tu PC por completo?')">Apagar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- CÁPSULA FLOTANTE LIVE MUSIC PILL -->
+<div class="music-pill hidden" id="music-pill" onclick="switchTab('music')">
+  <img class="pill-art" id="pill-art" src="/icon.svg" alt="">
+  <div class="pill-info">
+    <div class="pill-title" id="pill-title">—</div>
+    <div class="pill-artist" id="pill-artist">—</div>
+  </div>
+  <div class="eq-mini" id="pill-eq"><i></i><i></i><i></i></div>
+  <button class="pill-play" id="pill-play-btn" onclick="event.stopPropagation(); mediaCmd('play-pause')">⏯</button>
+</div>
+
+<!-- MODAL: DESK STANDBY -->
+<div class="standby-modal hidden" id="standby-modal">
+  <div class="music-aura" id="standby-bg" style="opacity:0.75;"></div>
+  <div class="row" style="position:relative;z-index:2;justify-content:space-between;">
+    <span class="badge">Desk StandBy</span>
+    <button style="flex:0;min-width:78px;" onclick="closeStandby()">Salir</button>
+  </div>
+  <div class="standby-grid">
+    <div style="text-align:center;">
+      <div class="standby-clock" id="standby-clock">00:00</div>
+      <div class="standby-date" id="standby-date">—</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:14px;max-width:340px;">
+      <img id="standby-art" class="standby-art hidden" alt="">
+      <div style="min-width:0;">
+        <div class="studio-title" id="standby-title" style="font-size:17px;">Sin reproducción</div>
+        <div class="studio-artist" id="standby-artist">—</div>
+        <div class="row" style="margin-top:10px;">
+          <button style="min-width:44px;padding:8px;" onclick="mediaCmd('previous')">⏮</button>
+          <button class="primary" style="min-width:52px;padding:8px;" onclick="mediaCmd('play-pause')">⏯</button>
+          <button style="min-width:44px;padding:8px;" onclick="mediaCmd('next')">⏭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <canvas id="standby-spectrum" width="600" height="80" style="position:relative;z-index:2;"></canvas>
+</div>
+
+<!-- MODAL: PRESENTACIÓN -->
+<div class="overlay hidden" id="pres-modal">
+  <div class="row" style="justify-content:space-between;">
+    <div class="brand">Modo Presentación</div>
+    <button style="flex:0;min-width:80px;" onclick="closePresentation()">Cerrar</button>
+  </div>
+  <div class="pres-main">
+    <div class="pres-timer" id="pres-timer">00:00</div>
+    <div class="row">
+      <button onclick="togglePresTimer()" id="pres-tbtn">Iniciar reloj</button>
+      <button onclick="resetPresTimer()">Reiniciar</button>
+    </div>
+    <button class="primary pres-next" onclick="presKey('right')">Siguiente diapositiva ➔</button>
+    <button class="pres-prev" onclick="presKey('left')">⬅ Diapositiva anterior</button>
+  </div>
+  <div class="row">
+    <button onclick="presKey('f5')">▶ Iniciar (F5)</button>
+    <button onclick="presKey('escape')">Salir (Esc)</button>
+  </div>
+</div>
+
+<!-- MODAL: CONFIRMACIÓN SEGURA -->
+<div class="confirm-box hidden" id="confirm-modal">
+  <div class="confirm-card">
+    <div class="brand">Confirmar acción</div>
+    <div class="sub" id="confirm-msg" style="font-size:14px;color:var(--text);"></div>
+    <div class="row">
+      <button onclick="closeConfirm()">Cancelar</button>
+      <button class="danger-btn" onclick="runConfirmedPower()">Confirmar</button>
+    </div>
+  </div>
+</div>
+
+<nav class="tabbar hidden" id="tabbar">
+  <button class="tab-btn active" data-tab="home" onclick="switchTab('home', this)">
+    <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+    Inicio
+  </button>
+  <button class="tab-btn" data-tab="screen" onclick="switchTab('screen', this)">
+    <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+    Pantalla
+  </button>
+  <button class="tab-btn" data-tab="mouse" onclick="switchTab('mouse', this)">
+    <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 15h16M12 15v5"/></svg>
+    Trackpad
+  </button>
+  <button class="tab-btn" data-tab="music" onclick="switchTab('music', this)">
+    <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+    Música
+  </button>
+  <button class="tab-btn" data-tab="center" onclick="switchTab('center', this)">
+    <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    Centro
+  </button>
+</nav>
+<div class="toast" id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>
