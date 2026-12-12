@@ -7,7 +7,7 @@
 </head>
 <body>
   <div class="deck-chassis">
-    <!-- BARRA SUPERIOR FLOTANTE EN CÁPSULAS DE CRISTAL -->
+    <!-- BANDA SUPERIOR DE CÁPSULAS LIQUID GLASS -->
     <header class="floating-chrome" id="titlebar">
       <div class="chrome-pill chrome-left" id="drag-pill">
         <div class="brand-chip">M</div>
@@ -15,7 +15,7 @@
         <span class="brand-led warn" id="brand-led"></span>
       </div>
 
-      <!-- ISLA ÓPTICA: PESTAÑAS ELÁSTICAS + INSTALADOR 1-CLIC / OTP / ESTADO -->
+      <!-- ISLA ÓPTICA CENTRAL -->
       <div class="optical-island" id="optical-island">
         <div class="island-tabs" id="island-tabs">
           <div class="tab-spring" id="tab-spring"></div>
@@ -48,20 +48,17 @@
 
       <div class="chrome-pill chrome-right">
         <button class="cmd-btn hide-in-compact" onclick="openPalette()" title="Paleta de comandos">
-          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-          <span class="kbd">Ctrl K</span>
+          <span class="kbd">Ctrl</span><span class="kbd">K</span>
         </button>
+        <span class="chrome-sep hide-in-compact"></span>
         <button class="win-btn" id="btn-compact" title="Modo rápido compacto" onclick="toggleCompactMode()">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="10" y1="4" x2="10" y2="20"/></svg>
         </button>
         <button class="win-btn hide-in-compact" title="Ocultar en bandeja" onclick="hideToTray()">
-          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
-        </button>
-        <button class="win-btn hide-in-compact" title="Minimizar" onclick="winMinimize()">
           <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
         </button>
         <button class="win-btn hide-in-compact" title="Maximizar" onclick="winToggleMax()">
-          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+          <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
         </button>
         <button class="win-btn close" title="Cerrar" onclick="quitApp()">
           <svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
@@ -70,10 +67,13 @@
     </header>
 
     <div class="deck-grid">
-      <!-- PANEL IZQUIERDO: INSTRUMENTO FÍSICO (OLED + DIAL + TECLAS DE CRISTAL) -->
+      <!-- PANEL IZQUIERDO: HARDWARE TÁCTIL -->
       <aside class="hardware-bay">
-        <!-- 1. MICRO-PANTALLA OLED EMPOTRADA -->
-        <div class="oled-bezel">
+        <!-- MÓDULO UNIFICADO: OLED + DIAL ÓPTICO + TRANSPORTE -->
+        <section class="instrument-unit" id="dial-module">
+          <div class="dial-aura" id="dial-aura"></div>
+
+          <!-- 1. MICRO-PANTALLA OLED -->
           <div class="oled-screen">
             <div class="oled-top">
               <div class="oled-id">
@@ -84,26 +84,23 @@
             </div>
 
             <div class="oled-mid">
-              <div class="led-segs" id="oled-bat-segs">
-                <span class="led-seg"></span><span class="led-seg"></span>
-                <span class="led-seg"></span><span class="led-seg"></span>
-                <span class="led-seg"></span><span class="led-seg"></span>
-                <span class="led-seg"></span><span class="led-seg"></span>
-                <span class="led-seg"></span><span class="led-seg"></span>
+              <div class="oled-bat-group">
+                <div class="led-segs" id="oled-bat-segs">
+                  <span class="led-seg"></span><span class="led-seg"></span>
+                  <span class="led-seg"></span><span class="led-seg"></span>
+                  <span class="led-seg"></span><span class="led-seg"></span>
+                  <span class="led-seg"></span><span class="led-seg"></span>
+                  <span class="led-seg"></span><span class="led-seg"></span>
+                </div>
+                <span class="oled-bat-val" id="oled-bat-txt">LINK</span>
               </div>
-              <span class="oled-bat-val" id="oled-bat-txt">LINK</span>
+              <span class="oled-tag" id="oled-tag">WI-FI · IDLE</span>
             </div>
 
-            <div class="oled-ticker">
-              <span class="oled-ticker-txt" id="oled-ticker">ESPERANDO CONEXIÓN WI-FI</span>
-              <span class="oled-tag" id="oled-tag">IDLE</span>
-            </div>
+            <div class="oled-ticker" id="oled-ticker">ESPERANDO CONEXIÓN WI-FI</div>
           </div>
-        </div>
 
-        <!-- 2. DIAL ÓPTICO ROTATORIO + ESPECTRO RADIAL 24 SEGMENTOS -->
-        <section class="dial-module" id="dial-module">
-          <div class="dial-aura" id="dial-aura"></div>
+          <!-- 2. DIAL ÓPTICO + ESPECTRO RADIAL -->
           <div class="dial-head">
             <span class="micro-label" id="dial-mode-lbl">CONTROL · VOLUMEN</span>
             <div class="dial-mode-pill">
@@ -113,13 +110,15 @@
           </div>
 
           <div class="dial-stage">
-            <canvas id="radial-spectrum" width="192" height="192"></canvas>
-            <div class="rotary-knob" id="rotary-knob" title="Gira con la rueda del mouse o arrastra en círculo">
-              <div class="dial-pointer-ring"><div class="dial-notch"></div></div>
-              <div class="dial-core">
-                <img class="dial-cover" id="media-cover" alt="Carátula">
-                <div class="dial-readout" id="dial-readout">0%</div>
-                <div class="dial-sub" id="dial-sub">VOLUMEN</div>
+            <canvas id="radial-spectrum" width="204" height="204"></canvas>
+            <div class="dial-well">
+              <div class="rotary-knob" id="rotary-knob" title="Gira con la rueda del mouse o arrastra en círculo">
+                <div class="dial-pointer-ring"><div class="dial-notch"></div></div>
+                <div class="dial-core">
+                  <img class="dial-cover" id="media-cover" alt="Carátula">
+                  <div class="dial-readout" id="dial-readout">0%</div>
+                  <div class="dial-sub" id="dial-sub">VOLUMEN</div>
+                </div>
               </div>
             </div>
           </div>
@@ -129,11 +128,12 @@
             <div class="dial-artist" id="media-artist">Gira el dial para ajustar el audio</div>
           </div>
 
-          <div class="transport-strip">
+          <!-- 3. TRANSPORTE EN ZÓCALO -->
+          <div class="transport-socket">
             <button class="t-key" onclick="mediaAction('previous')" title="Anterior">
               <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
             </button>
-            <button class="t-key primary-key" id="media-play-btn" onclick="mediaAction('play-pause')" title="Reproducir / Pausar">
+            <button class="t-key" id="media-play-btn" onclick="mediaAction('play-pause')" title="Reproducir / Pausar">
               <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
             </button>
             <button class="t-key" onclick="mediaAction('next')" title="Siguiente">
@@ -145,38 +145,42 @@
           </div>
         </section>
 
-        <!-- 3. TECLAS MECÁNICAS DE CRISTAL -->
+        <!-- GLASS KEYCAPS EN ZÓCALOS 3D -->
         <div class="keycap-grid">
-          <button class="glass-keycap" id="key-mirror" onclick="handleMirrorKey()">
-            <div class="keycap-top">
-              <svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-              <span class="key-led warn" id="mirror-led"></span>
-            </div>
-            <div>
-              <span class="keycap-lbl" id="mirror-lbl">Pantalla</span>
-              <span class="keycap-sub" id="mirror-sub">Instalar en 1 clic</span>
-            </div>
-          </button>
+          <div class="keycap-socket">
+            <button class="glass-keycap" id="key-mirror" onclick="handleMirrorKey()">
+              <div class="keycap-top">
+                <svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+                <span class="key-led warn" id="mirror-led"></span>
+              </div>
+              <div>
+                <span class="keycap-lbl" id="mirror-lbl">Pantalla</span>
+                <span class="keycap-sub" id="mirror-sub">Instalar en 1 clic</span>
+              </div>
+            </button>
+          </div>
 
-          <button class="glass-keycap" id="key-send" onclick="pickAndShare()">
-            <div class="keycap-top">
-              <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-              <span class="key-led ok" id="send-led"></span>
-            </div>
-            <div>
-              <span class="keycap-lbl">Enviar</span>
-              <span class="keycap-sub">Mandar al móvil</span>
-            </div>
-          </button>
+          <div class="keycap-socket">
+            <button class="glass-keycap" id="key-send" onclick="pickAndShare()">
+              <div class="keycap-top">
+                <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span class="key-led ok" id="send-led"></span>
+              </div>
+              <div>
+                <span class="keycap-lbl">Enviar</span>
+                <span class="keycap-sub">Mandar al móvil</span>
+              </div>
+            </button>
+          </div>
         </div>
 
-        <!-- RESUMEN RÁPIDO EN MODO COMPACTO -->
+        <!-- RESUMEN COMPACTO -->
         <div class="compact-only">
           <div class="compact-photos" id="compact-photos"></div>
           <button class="compact-clip-btn hidden" id="compact-clip" onclick="copyLatestClip()"></button>
         </div>
 
-        <!-- 4. NOTIFICACIONES EN VIVO -->
+        <!-- NOTIFICACIONES Y CÓDIGOS OTP -->
         <div class="notif-bay">
           <div class="bay-head">
             <span class="micro-label">NOTIFICACIONES · <span id="notif-count">0</span></span>
@@ -186,7 +190,7 @@
         </div>
       </aside>
 
-      <!-- ÁREA DERECHA: CONTENIDO QUE FLOTA BAJO LAS CÁPSULAS -->
+      <!-- ÁREA DERECHA: CONTENIDO A ANCHO COMPLETO -->
       <main class="content-stage">
         <!-- VISTA 1: GALERÍA Y ARCHIVOS -->
         <div class="pane" id="pane-files">
@@ -203,7 +207,7 @@
             <div class="row-list" id="shared-list"></div>
           </div>
 
-          <div class="block">
+          <div class="gallery-tray">
             <div class="block-head">
               <div>
                 <div class="block-title">Fotos recibidas</div>
@@ -222,7 +226,7 @@
 
         <!-- VISTA 2: PORTAPAPELES -->
         <div class="pane hidden" id="pane-clipboard">
-          <div class="block">
+          <div class="gallery-tray">
             <div class="block-head">
               <div>
                 <div class="block-title">Portapapeles sincronizado</div>
@@ -233,17 +237,14 @@
             <div style="display:flex;justify-content:flex-end;">
               <button class="btn primary xs" onclick="sendClipboard()">Sincronizar</button>
             </div>
-          </div>
-
-          <div class="block">
-            <div class="block-head"><span class="block-title">Historial reciente</span></div>
+            <div class="block-head" style="margin-top:4px;"><span class="block-title">Historial reciente</span></div>
             <div class="row-list" id="clip-list"></div>
           </div>
         </div>
 
         <!-- VISTA 3: ENLACE QR Y DISPOSITIVOS -->
         <div class="pane hidden" id="pane-devices">
-          <div class="block">
+          <div class="gallery-tray">
             <div class="block-head">
               <div>
                 <div class="block-title">Emparejar un teléfono</div>
@@ -265,17 +266,15 @@
                 </div>
               </div>
             </div>
-          </div>
 
-          <div class="block">
-            <div class="block-head"><span class="block-title">Dispositivos autorizados</span></div>
+            <div class="block-head" style="margin-top:6px;"><span class="block-title">Dispositivos autorizados</span></div>
             <div class="row-list" id="devices-list"></div>
-          </div>
 
-          <div class="diag-strip">
-            <span class="selectable" id="diag-net">RED LOCAL</span>
-            <span id="diag-ws">EVENTOS EN ESPERA</span>
-            <span id="diag-ver">MACA OPTICAL DECK v1.1.0</span>
+            <div class="diag-strip">
+              <span class="selectable" id="diag-net">RED LOCAL</span>
+              <span id="diag-ws">EVENTOS EN ESPERA</span>
+              <span id="diag-ver">MACA OPTICAL DECK v1.1.1</span>
+            </div>
           </div>
         </div>
       </main>

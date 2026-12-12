@@ -369,26 +369,32 @@ function drawRadialSpectrum(bands) {
     const frac = i / (count - 1);
     const angle = startAngle + frac * sweep;
     const norm = (bands[i] || 0) / 255;
-    const r0 = 72;
-    const r1 = r0 + 5 + norm * 16;
+    const r0 = 76;
+    const r1 = r0 + 8 + norm * 16;
     const isFilled = frac <= activeRatio + 0.015;
 
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(angle) * r0, cy + Math.sin(angle) * r0);
     ctx.lineTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
-    ctx.lineWidth = norm > 0.1 ? 3.2 : 2.4;
+    ctx.lineWidth = (norm > 0.1 || isFilled) ? 3.4 : 2.6;
     ctx.lineCap = "round";
     if (norm > 0.08) {
       ctx.strokeStyle = accent;
-      ctx.globalAlpha = 0.45 + norm * 0.55;
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = 8;
+      ctx.globalAlpha = 0.55 + norm * 0.45;
     } else if (isFilled) {
       ctx.strokeStyle = accent;
-      ctx.globalAlpha = 0.72;
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = 6;
+      ctx.globalAlpha = 0.88;
     } else {
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.20)";
+      ctx.shadowBlur = 0;
       ctx.globalAlpha = 1;
     }
     ctx.stroke();
+    ctx.shadowBlur = 0;
   }
   ctx.globalAlpha = 1;
 }
