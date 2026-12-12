@@ -5,7 +5,10 @@ use maca_connect_proto::{
     PhoneTelemetry, StatusResponse, ThemeAccent,
 };
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -14,6 +17,7 @@ use tauri::{
 
 struct AppModeState {
     compact: AtomicBool,
+    mirror_installing: Arc<AtomicBool>,
 }
 
 #[derive(Serialize)]
@@ -29,15 +33,19 @@ struct DashboardSnapshot {
     media: Option<MediaStatus>,
     theme: ThemeAccent,
     scrcpy: daemon::ScrcpyStatus,
+    volume: daemon::AudioVolumeState,
+    mirror_installing: bool,
     compact_mode: bool,
 }
 
 #[tauri::command]
 async fn cmd_snapshot(mode: State<'_, AppModeState>) -> Result<DashboardSnapshot, String> {
     let compact_mode = mode.compact.load(Ordering::Relaxed);
+    let mirror_installing = mode.mirror_installing.load(Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let port = daemon::daemon_port();
         let scrcpy = daemon::check_scrcpy_status();
+        let volume = daemon::get_system_volume();
         let theme = daemon::fetch_theme().unwrap_or(ThemeAccent {
             primary: "#7aa2f7".into(),
             secondary: "#bb9af7".into(),
@@ -59,6 +67,8 @@ async fn cmd_snapshot(mode: State<'_, AppModeState>) -> Result<DashboardSnapshot
                 media: daemon::fetch_media().ok(),
                 theme,
                 scrcpy,
+                volume,
+                mirror_installing,
                 compact_mode,
             },
             Err(e) => DashboardSnapshot {
@@ -76,6 +86,8 @@ async fn cmd_snapshot(mode: State<'_, AppModeState>) -> Result<DashboardSnapshot
                 media: None,
                 theme,
                 scrcpy,
+                volume,
+                mirror_installing,
                 compact_mode,
             },
         }
@@ -157,6 +169,27 @@ async fn cmd_media_seek(position_secs: f64) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn cmd_get_volume() -> Result<daemon::AudioVolumeState, String> {
+    tauri::async_runtime::spawn_blocking(daemon::get_system_volume)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_set_volume(percent: u8) -> Result<daemon::AudioVolumeState, String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::set_system_volume(percent))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_toggle_mute() -> Result<daemon::AudioVolumeState, String> {
+    tauri::async_runtime::spawn_blocking(daemon::toggle_system_mute)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn cmd_copy_image_clipboard(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || daemon::copy_image_to_clipboard(&path))
         .await
@@ -168,6 +201,68 @@ async fn cmd_launch_scrcpy() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(daemon::launch_scrcpy)
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cmd_install_mirror_deps(
+    window: tauri::WebviewWindow,
+    mode: State<'_, AppModeState>,
+) -> Result<(), String> {
+    if mode
+        .mirror_installing
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("Ya hay una instalación en curso".to_string());
+    }
+
+    let flag = Arc::clone(&mode.mirror_installing);
+    tauri::async_runtime::spawn_blocking(move || {
+        let res = daemon::install_mirror_deps(|stage, msg| {
+            let _ = window.emit(
+                "maca-install-progress",
+                daemon::InstallProgressEvent {
+                    stage: stage.to_string(),
+                    message: msg.to_string(),
+                    running: true,
+                    success: None,
+                },
+            );
+        });
+
+        flag.store(false, Ordering::SeqCst);
+
+        match res {
+            Ok(()) => {
+                let _ = window.emit(
+                    "maca-install-progress",
+                    daemon::InstallProgressEvent {
+                        stage: "done".to_string(),
+                        message: "Complemento de pantalla listo".to_string(),
+                        running: false,
+                        success: Some(true),
+                    },
+                );
+                let _ = window.emit("maca-toast", "Pantalla del teléfono instalada y lista");
+                let _ = window.emit("maca-refresh", ());
+            }
+            Err(e) => {
+                let _ = window.emit(
+                    "maca-install-progress",
+                    daemon::InstallProgressEvent {
+                        stage: "error".to_string(),
+                        message: e.clone(),
+                        running: false,
+                        success: Some(false),
+                    },
+                );
+                let _ = window.emit("maca-toast", e);
+                let _ = window.emit("maca-refresh", ());
+            }
+        }
+    });
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -205,9 +300,9 @@ fn cmd_set_compact_mode(
     mode.compact.store(compact, Ordering::Relaxed);
     if compact {
         let _ = window.unmaximize();
-        let _ = window.set_size(Size::Logical(LogicalSize::new(392.0, 620.0)));
+        let _ = window.set_size(Size::Logical(LogicalSize::new(404.0, 650.0)));
     } else {
-        let _ = window.set_size(Size::Logical(LogicalSize::new(1080.0, 680.0)));
+        let _ = window.set_size(Size::Logical(LogicalSize::new(1120.0, 700.0)));
         let _ = window.center();
     }
     let _ = window.emit("maca-compact", compact);
@@ -248,16 +343,17 @@ fn main() {
     tauri::Builder::default()
         .manage(AppModeState {
             compact: AtomicBool::new(start_compact),
+            mirror_installing: Arc::new(AtomicBool::new(false)),
         })
         .setup(move |app| {
             if start_compact {
                 if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.set_size(Size::Logical(LogicalSize::new(392.0, 620.0)));
+                    let _ = w.set_size(Size::Logical(LogicalSize::new(404.0, 650.0)));
                     let _ = w.center();
                 }
             }
 
-            let show_i = MenuItem::with_id(app, "show", "Abrir Maca Connect", true, None::<&str>)?;
+            let show_i = MenuItem::with_id(app, "show", "Abrir Maca Optical Deck", true, None::<&str>)?;
             let compact_i = MenuItem::with_id(app, "compact", "Modo rápido compacto", true, None::<&str>)?;
             let qr_i = MenuItem::with_id(app, "qr", "Emparejar código QR", true, None::<&str>)?;
             let dir_i = MenuItem::with_id(app, "dir", "Abrir carpeta Descargas", true, None::<&str>)?;
@@ -273,7 +369,7 @@ fn main() {
                         if let Some(w) = app.get_webview_window("main") {
                             let st = app.state::<AppModeState>();
                             st.compact.store(false, Ordering::Relaxed);
-                            let _ = w.set_size(Size::Logical(LogicalSize::new(1080.0, 680.0)));
+                            let _ = w.set_size(Size::Logical(LogicalSize::new(1120.0, 700.0)));
                             let _ = w.show();
                             let _ = w.unminimize();
                             let _ = w.set_focus();
@@ -285,7 +381,7 @@ fn main() {
                             let st = app.state::<AppModeState>();
                             st.compact.store(true, Ordering::Relaxed);
                             let _ = w.unmaximize();
-                            let _ = w.set_size(Size::Logical(LogicalSize::new(392.0, 620.0)));
+                            let _ = w.set_size(Size::Logical(LogicalSize::new(404.0, 650.0)));
                             let _ = w.show();
                             let _ = w.set_focus();
                             let _ = w.emit("maca-compact", true);
@@ -376,8 +472,12 @@ fn main() {
             cmd_set_clipboard,
             cmd_media_action,
             cmd_media_seek,
+            cmd_get_volume,
+            cmd_set_volume,
+            cmd_toggle_mute,
             cmd_copy_image_clipboard,
             cmd_launch_scrcpy,
+            cmd_install_mirror_deps,
             cmd_extract_otp,
             cmd_start_daemon,
             cmd_open_folder,

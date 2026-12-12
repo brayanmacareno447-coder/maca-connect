@@ -3,12 +3,15 @@ const { listen } = window.__TAURI__.event;
 
 const SVG_PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
 const SVG_PAUSE = '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
+const SVG_VOL_ON = '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
+const SVG_VOL_OFF = '<svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
 const SVG_COPY = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
 const SVG_TRASH = '<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
 
 let snap = null;
 let currentTab = "files";
 let isCompact = false;
+let dialMode = "vol";
 let currentTicket = null;
 let localWs = null;
 let wsRetryTimer = null;
@@ -20,9 +23,14 @@ let lastNotifSig = "";
 let lastFilesSig = "";
 let lastClipSig = "";
 let lastDevsSig = "";
+let lastSpectrumBands = new Uint8Array(24);
+let volumeState = { percent: 50, muted: false, available: false };
 let mediaState = { status: "", title: "", artist: "", position_secs: 0, length_secs: 0 };
-let scrubDragging = false;
-let scrubPreviewSecs = 0;
+let dialDragging = false;
+let volThrottleTimer = null;
+let pendingVol = null;
+let installState = { running: false, stage: "", message: "" };
+let islandAutoCloseTimer = null;
 let paletteIdx = 0;
 
 function showToast(msg) {
@@ -66,15 +74,22 @@ function detectOtpLocal(text) {
   return null;
 }
 
-function updatePhoneClock() {
+function updateOledClock() {
   const now = new Date();
-  const el = document.getElementById("phone-clock");
+  const el = document.getElementById("oled-clock");
   if (el) {
     el.textContent = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   }
 }
 
-/* --- CONTROLES DE VENTANA Y MODO COMPACTO --- */
+function setOledTicker(text, tag) {
+  const t = document.getElementById("oled-ticker");
+  const g = document.getElementById("oled-tag");
+  if (t && text) t.textContent = text;
+  if (g && tag) g.textContent = tag;
+}
+
+/* --- VENTANA SIN BORDES Y MODO COMPACTO --- */
 function winMinimize() { invoke("cmd_win_minimize"); }
 function winToggleMax() { if (!isCompact) invoke("cmd_win_toggle_maximize"); }
 function hideToTray() { stopSpectrumStream(); invoke("cmd_hide_to_tray"); }
@@ -86,8 +101,9 @@ function applyCompactUi(flag) {
   const btn = document.getElementById("btn-compact");
   if (btn) {
     btn.classList.toggle("active", isCompact);
-    btn.title = isCompact ? "Expandir ventana completa" : "Modo rápido compacto";
+    btn.title = isCompact ? "Expandir Optical Deck" : "Modo rápido compacto";
   }
+  if (!isCompact) requestAnimationFrame(updateTabSpring);
 }
 
 function toggleCompactMode() {
@@ -96,22 +112,75 @@ function toggleCompactMode() {
   invoke("cmd_set_compact_mode", { compact: next });
 }
 
-(function initTitlebar() {
-  const tb = document.getElementById("titlebar");
-  if (!tb) return;
-  tb.addEventListener("mousedown", (e) => {
-    if (e.button !== 0) return;
-    if (e.target.closest("button, input, nav, .win-controls, .cmd-trigger")) return;
-    invoke("cmd_win_start_drag");
-  });
-  tb.addEventListener("dblclick", (e) => {
-    if (isCompact) return;
-    if (e.target.closest("button, input, nav, .win-controls, .cmd-trigger")) return;
-    winToggleMax();
-  });
+(function initDragChrome() {
+  const dragPill = document.getElementById("drag-pill");
+  if (dragPill) {
+    dragPill.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      invoke("cmd_win_start_drag");
+    });
+    dragPill.addEventListener("dblclick", () => {
+      if (!isCompact) winToggleMax();
+    });
+  }
 })();
 
-/* --- NAVEGACIÓN --- */
+/* --- ISLA ÓPTICA: RESORTE DE PESTAÑAS + BANDEJA EXPANSIVA --- */
+function updateTabSpring() {
+  const spring = document.getElementById("tab-spring");
+  const active = document.querySelector(".tab-btn.active");
+  if (!spring || !active || isCompact) return;
+  spring.style.width = `${active.offsetWidth}px`;
+  spring.style.transform = `translateX(${active.offsetLeft}px)`;
+}
+
+function openIsland({ title, sub, led = "warn", progress = null, actions = [], autoCloseMs = 0 }) {
+  clearTimeout(islandAutoCloseTimer);
+  if (isCompact) {
+    applyCompactUi(false);
+    invoke("cmd_set_compact_mode", { compact: false });
+  }
+  const island = document.getElementById("optical-island");
+  document.getElementById("island-title").textContent = title || "Maca Optical Deck";
+  document.getElementById("island-sub").textContent = sub || "";
+
+  const ledEl = document.getElementById("island-led");
+  ledEl.className = "key-led " + led;
+
+  const bar = document.getElementById("island-bar");
+  const fill = document.getElementById("island-bar-fill");
+  if (typeof progress === "number") {
+    bar.classList.remove("hidden");
+    fill.style.width = `${Math.max(4, Math.min(100, progress))}%`;
+  } else {
+    bar.classList.add("hidden");
+  }
+
+  const acts = document.getElementById("island-actions");
+  acts.innerHTML = "";
+  for (const a of actions) {
+    const b = document.createElement("button");
+    b.className = "btn xs " + (a.variant || "");
+    b.textContent = a.label;
+    if (a.disabled) b.disabled = true;
+    b.onclick = a.onClick;
+    acts.appendChild(b);
+  }
+  acts.classList.toggle("hidden", actions.length === 0);
+
+  island.classList.add("expanded");
+  if (autoCloseMs > 0) {
+    islandAutoCloseTimer = setTimeout(() => {
+      if (!installState.running) closeIsland();
+    }, autoCloseMs);
+  }
+}
+
+function closeIsland() {
+  clearTimeout(islandAutoCloseTimer);
+  document.getElementById("optical-island").classList.remove("expanded");
+}
+
 function selectTab(tab) {
   if (tab === "pair") tab = "devices";
   currentTab = tab;
@@ -123,6 +192,7 @@ function selectTab(tab) {
   document.querySelectorAll(".pane").forEach(p => p.classList.add("hidden"));
   const target = document.getElementById("pane-" + tab);
   if (target) target.classList.remove("hidden");
+  requestAnimationFrame(updateTabSpring);
   if (tab === "devices" && !currentTicket) loadPairTicket();
 }
 
@@ -131,28 +201,245 @@ function applyTheme(t) {
   document.documentElement.style.setProperty("--accent", t.primary);
 }
 
-/* --- WEBSOCKET LOCAL --- */
+/* --- DIAL ÓPTICO ROTATORIO (VOLUMEN / PISTA) + ESPECTRO RADIAL 24 SEGMENTOS --- */
+function valueToDialDeg(ratio) {
+  const r = Math.max(0, Math.min(1, ratio));
+  return -135 + r * 270;
+}
+
+function renderDialVisual() {
+  const knob = document.getElementById("rotary-knob");
+  const readout = document.getElementById("dial-readout");
+  const sub = document.getElementById("dial-sub");
+  const modeLbl = document.getElementById("dial-mode-lbl");
+  const muteBtn = document.getElementById("btn-mute");
+
+  document.getElementById("mode-vol").classList.toggle("active", dialMode === "vol");
+  document.getElementById("mode-seek").classList.toggle("active", dialMode === "seek");
+
+  if (muteBtn) {
+    muteBtn.classList.toggle("muted-key", !!volumeState.muted);
+    muteBtn.innerHTML = volumeState.muted ? SVG_VOL_OFF : SVG_VOL_ON;
+  }
+
+  let ratio = 0;
+  if (dialMode === "vol") {
+    ratio = (volumeState.percent || 0) / 100;
+    modeLbl.textContent = volumeState.muted ? "CONTROL · SILENCIO" : "CONTROL · VOLUMEN";
+    readout.textContent = volumeState.muted ? "MUTE" : `${volumeState.percent}%`;
+    sub.textContent = "AUDIO PC";
+  } else {
+    const len = Math.max(0, mediaState.length_secs || 0);
+    const pos = Math.max(0, Math.min(len || 0, mediaState.position_secs || 0));
+    ratio = len > 0 ? pos / len : 0;
+    modeLbl.textContent = "CONTROL · PISTA";
+    readout.textContent = fmtSecs(pos);
+    sub.textContent = len > 0 ? `DE ${fmtSecs(len)}` : "SIN PISTA";
+  }
+
+  if (knob) {
+    knob.style.setProperty("--dial-deg", `${valueToDialDeg(ratio).toFixed(1)}deg`);
+  }
+  drawRadialSpectrum(lastSpectrumBands);
+}
+
+function setDialMode(mode) {
+  dialMode = mode === "seek" ? "seek" : "vol";
+  renderDialVisual();
+}
+
+function queueVolumeCommit(pct) {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  volumeState.percent = clamped;
+  volumeState.muted = false;
+  pendingVol = clamped;
+  renderDialVisual();
+  setOledTicker(`VOLUMEN DEL SISTEMA · ${clamped}%`, "VOL");
+
+  if (!volThrottleTimer) {
+    volThrottleTimer = setTimeout(async () => {
+      volThrottleTimer = null;
+      if (pendingVol === null) return;
+      const target = pendingVol;
+      pendingVol = null;
+      try {
+        volumeState = await invoke("cmd_set_volume", { percent: target });
+        renderDialVisual();
+      } catch (_) {}
+    }, 55);
+  }
+}
+
+async function toggleMute() {
+  try {
+    volumeState = await invoke("cmd_toggle_mute");
+    renderDialVisual();
+    setOledTicker(volumeState.muted ? "AUDIO SILENCIADO" : `AUDIO ACTIVO · ${volumeState.percent}%`, "VOL");
+  } catch (e) { showToast(String(e)); }
+}
+
+(function initRotaryKnob() {
+  const knob = document.getElementById("rotary-knob");
+  if (!knob) return;
+
+  function ratioFromPointer(e) {
+    const r = knob.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    let deg = Math.atan2(e.clientY - cy, e.clientX - cx) * (180 / Math.PI) + 90;
+    if (deg > 180) deg -= 360;
+    const clamped = Math.max(-135, Math.min(135, deg));
+    return (clamped + 135) / 270;
+  }
+
+  knob.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    dialDragging = true;
+    knob.setPointerCapture(e.pointerId);
+    const ratio = ratioFromPointer(e);
+    if (dialMode === "vol") {
+      queueVolumeCommit(ratio * 100);
+    } else if (mediaState.length_secs > 0) {
+      mediaState.position_secs = ratio * mediaState.length_secs;
+      renderDialVisual();
+    }
+  });
+
+  knob.addEventListener("pointermove", (e) => {
+    if (!dialDragging) return;
+    const ratio = ratioFromPointer(e);
+    if (dialMode === "vol") {
+      queueVolumeCommit(ratio * 100);
+    } else if (mediaState.length_secs > 0) {
+      mediaState.position_secs = ratio * mediaState.length_secs;
+      renderDialVisual();
+    }
+  });
+
+  async function finishDrag(e) {
+    if (!dialDragging) return;
+    dialDragging = false;
+    try { knob.releasePointerCapture(e.pointerId); } catch (_) {}
+    if (dialMode === "seek" && mediaState.length_secs > 0) {
+      try {
+        await invoke("cmd_media_seek", { positionSecs: mediaState.position_secs });
+      } catch (_) {}
+    }
+  }
+
+  knob.addEventListener("pointerup", finishDrag);
+  knob.addEventListener("pointercancel", finishDrag);
+
+  knob.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const step = e.deltaY < 0 ? 1 : -1;
+    if (dialMode === "vol") {
+      queueVolumeCommit((volumeState.percent || 0) + step * 4);
+    } else if (mediaState.length_secs > 0) {
+      const next = Math.max(0, Math.min(mediaState.length_secs, (mediaState.position_secs || 0) + step * 5));
+      mediaState.position_secs = next;
+      renderDialVisual();
+      invoke("cmd_media_seek", { positionSecs: next }).catch(() => {});
+    }
+  }, { passive: false });
+
+  knob.addEventListener("dblclick", () => {
+    if (dialMode === "vol") toggleMute();
+    else mediaAction("play-pause");
+  });
+})();
+
+function drawRadialSpectrum(bands) {
+  const c = document.getElementById("radial-spectrum");
+  if (!c) return;
+  const ctx = c.getContext("2d");
+  const w = c.width, h = c.height;
+  const cx = w / 2, cy = h / 2;
+  ctx.clearRect(0, 0, w, h);
+
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#7aa2f7";
+  const count = 24;
+  const startAngle = (-225 * Math.PI) / 180;
+  const sweep = (270 * Math.PI) / 180;
+  const activeRatio = dialMode === "vol"
+    ? (volumeState.percent || 0) / 100
+    : (mediaState.length_secs > 0 ? (mediaState.position_secs || 0) / mediaState.length_secs : 0);
+
+  for (let i = 0; i < count; i++) {
+    const frac = i / (count - 1);
+    const angle = startAngle + frac * sweep;
+    const norm = (bands[i] || 0) / 255;
+    const r0 = 72;
+    const r1 = r0 + 5 + norm * 16;
+    const isFilled = frac <= activeRatio + 0.015;
+
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(angle) * r0, cy + Math.sin(angle) * r0);
+    ctx.lineTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
+    ctx.lineWidth = norm > 0.1 ? 3.2 : 2.4;
+    ctx.lineCap = "round";
+    if (norm > 0.08) {
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = 0.45 + norm * 0.55;
+    } else if (isFilled) {
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = 0.72;
+    } else {
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+      ctx.globalAlpha = 1;
+    }
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* --- WEBSOCKET LOCAL + ESPECTRO --- */
 function connectLocalWs(port) {
   if (localWs && (localWs.readyState === WebSocket.OPEN || localWs.readyState === WebSocket.CONNECTING)) return;
   const diagWs = document.getElementById("diag-ws");
   try {
     localWs = new WebSocket(`ws://127.0.0.1:${port}/local/ws`);
     localWs.onopen = () => {
-      if (diagWs) diagWs.textContent = "Eventos en vivo";
+      if (diagWs) diagWs.textContent = "EVENTOS EN VIVO";
     };
     localWs.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data);
-        if (msg.type === "paired") showToast(`Enlazado con ${msg.device_name}`);
-        else if (msg.type === "media_updated") applyMediaToUi(msg);
-        else if (msg.type === "phone_notification" && msg.notification) {
-          showToast(`${msg.notification.app_name}: ${msg.notification.title || msg.notification.body}`);
+        if (msg.type === "paired") {
+          showToast(`Enlazado con ${msg.device_name}`);
+          setOledTicker(`ENLAZADO · ${msg.device_name.toUpperCase()}`, "LIVE");
+        } else if (msg.type === "media_updated") {
+          applyMediaToUi(msg);
+        } else if (msg.type === "phone_notification" && msg.notification) {
+          const n = msg.notification;
+          const otp = detectOtpLocal(`${n.title || ""} ${n.body || ""}`);
+          if (otp) {
+            openIsland({
+              title: `Código detectado (${n.app_name || "Teléfono"})`,
+              sub: `${n.title || ""} ${n.body || ""}`.trim().slice(0, 96),
+              led: "ok",
+              actions: [
+                {
+                  label: `Copiar ${otp}`,
+                  variant: "primary",
+                  onClick: async () => {
+                    await invoke("cmd_set_clipboard", { text: otp });
+                    showToast(`Código ${otp} copiado`);
+                    closeIsland();
+                  },
+                },
+              ],
+              autoCloseMs: 9000,
+            });
+          } else {
+            showToast(`${n.app_name}: ${n.title || n.body}`);
+          }
         }
       } catch (_) {}
       refreshAll(false);
     };
     localWs.onclose = () => {
-      if (diagWs) diagWs.textContent = "Reconectando...";
+      if (diagWs) diagWs.textContent = "RECONECTANDO...";
       localWs = null;
       clearTimeout(wsRetryTimer);
       wsRetryTimer = setTimeout(() => {
@@ -160,34 +447,6 @@ function connectLocalWs(port) {
       }, 2400);
     };
   } catch (_) {}
-}
-
-/* --- ESPECTRO FINO 24 BANDAS (0% CPU EN REPOSO) --- */
-function drawSpectrum(bands) {
-  const c = document.getElementById("desktop-spectrum");
-  if (!c) return;
-  const ctx = c.getContext("2d");
-  const w = c.width, h = c.height;
-  ctx.clearRect(0, 0, w, h);
-
-  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#7aa2f7";
-  const count = bands.length;
-  const gap = 4;
-  const barW = Math.max(2, (w - gap * (count - 1)) / count);
-
-  for (let i = 0; i < count; i++) {
-    const norm = (bands[i] || 0) / 255;
-    const bh = Math.max(2, norm * (h - 2));
-    const x = i * (barW + gap);
-    const y = h - bh;
-    ctx.fillStyle = norm > 0.08 ? accent : "rgba(255, 255, 255, 0.12)";
-    ctx.globalAlpha = norm > 0.08 ? (0.38 + norm * 0.62) : 1;
-    ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(x, y, barW, bh, 1.5);
-    else ctx.rect(x, y, barW, bh);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
 }
 
 function syncSpectrumLifecycle() {
@@ -204,11 +463,18 @@ function startSpectrumStream() {
     specWs.binaryType = "arraybuffer";
     specWs.onmessage = (ev) => {
       if (typeof ev.data === "string") return;
-      drawSpectrum(new Uint8Array(ev.data));
+      lastSpectrumBands = new Uint8Array(ev.data);
+      const bass = ((lastSpectrumBands[0] || 0) + (lastSpectrumBands[1] || 0) + (lastSpectrumBands[2] || 0) + (lastSpectrumBands[3] || 0)) / (4 * 255);
+      const dm = document.getElementById("dial-module");
+      if (dm) dm.style.setProperty("--bass", bass.toFixed(3));
+      drawRadialSpectrum(lastSpectrumBands);
     };
     specWs.onclose = () => {
       specWs = null;
-      drawSpectrum(new Uint8Array(24));
+      lastSpectrumBands = new Uint8Array(24);
+      const dm = document.getElementById("dial-module");
+      if (dm) dm.style.setProperty("--bass", "0");
+      drawRadialSpectrum(lastSpectrumBands);
       clearTimeout(specRetryTimer);
       if (snap && snap.daemon_online && !document.hidden) {
         specRetryTimer = setTimeout(startSpectrumStream, 3000);
@@ -223,77 +489,34 @@ function stopSpectrumStream() {
     try { specWs.close(); } catch (_) {}
     specWs = null;
   }
-  drawSpectrum(new Uint8Array(24));
+  lastSpectrumBands = new Uint8Array(24);
+  drawRadialSpectrum(lastSpectrumBands);
 }
 
-/* --- SLIDER DE PROGRESO A MEDIDA (NO NATIVO HTML) --- */
-function updateScrubVisual(pos, len) {
-  const pct = len > 0 ? Math.max(0, Math.min(100, (pos / len) * 100)) : 0;
-  document.getElementById("scrub-fill").style.width = `${pct.toFixed(2)}%`;
-  document.getElementById("scrub-thumb").style.left = `${pct.toFixed(2)}%`;
-  document.getElementById("seek-cur").textContent = fmtSecs(pos);
-  document.getElementById("seek-len").textContent = fmtSecs(len);
-}
-
-(function initCustomScrub() {
-  const track = document.getElementById("scrub-track");
-  if (!track) return;
-
-  function calcSecs(clientX) {
-    const r = track.getBoundingClientRect();
-    const ratio = r.width > 0 ? Math.max(0, Math.min(1, (clientX - r.left) / r.width)) : 0;
-    return ratio * Math.max(0, mediaState.length_secs || 0);
-  }
-
-  track.addEventListener("pointerdown", (e) => {
-    if (!mediaState.length_secs || mediaState.length_secs <= 0) return;
-    scrubDragging = true;
-    track.classList.add("dragging");
-    track.setPointerCapture(e.pointerId);
-    scrubPreviewSecs = calcSecs(e.clientX);
-    updateScrubVisual(scrubPreviewSecs, mediaState.length_secs);
-  });
-
-  track.addEventListener("pointermove", (e) => {
-    if (!scrubDragging) return;
-    scrubPreviewSecs = calcSecs(e.clientX);
-    updateScrubVisual(scrubPreviewSecs, mediaState.length_secs);
-  });
-
-  async function commit(e) {
-    if (!scrubDragging) return;
-    scrubDragging = false;
-    track.classList.remove("dragging");
-    try { track.releasePointerCapture(e.pointerId); } catch (_) {}
-    mediaState.position_secs = scrubPreviewSecs;
-    updateScrubVisual(scrubPreviewSecs, mediaState.length_secs);
-    try {
-      await invoke("cmd_media_seek", { positionSecs: scrubPreviewSecs });
-    } catch (_) {}
-  }
-
-  track.addEventListener("pointerup", commit);
-  track.addEventListener("pointercancel", commit);
-})();
-
-/* --- RENDERIZADO DIFERENCIAL --- */
-function renderDeviceColumn() {
-  const nameEl = document.getElementById("phone-name");
-  const dotEl = document.getElementById("phone-dot");
-  const subEl = document.getElementById("phone-sub");
-  const batFill = document.getElementById("phone-bat-fill");
-  const batTxt = document.getElementById("phone-bat-txt");
-  const mirrorBtn = document.getElementById("btn-mirror");
+/* --- RENDERIZADO OLED + TECLAS DE CRISTAL --- */
+function renderOledAndKeycaps() {
+  const brandLed = document.getElementById("brand-led");
+  const oledLed = document.getElementById("oled-led");
+  const oledDev = document.getElementById("oled-device");
+  const oledBatTxt = document.getElementById("oled-bat-txt");
+  const segs = document.querySelectorAll("#oled-bat-segs .led-seg");
+  const mirrorLed = document.getElementById("mirror-led");
   const mirrorLbl = document.getElementById("mirror-lbl");
+  const mirrorSub = document.getElementById("mirror-sub");
 
   if (!snap || !snap.daemon_online || !snap.status) {
-    nameEl.textContent = "Sin conexión";
-    dotEl.className = "dot off";
-    subEl.textContent = "Servicio detenido";
-    batFill.style.width = "0%";
-    batTxt.textContent = "—";
-    mirrorBtn.classList.remove("ready");
-    mirrorLbl.textContent = "Pantalla";
+    brandLed.className = "brand-led off";
+    oledLed.className = "brand-led off";
+    oledDev.textContent = "Servicio detenido";
+    oledBatTxt.textContent = "OFF";
+    segs.forEach(s => { s.className = "led-seg"; });
+    setOledTicker("SERVICIO MACA-CONNECTD INACTIVO", "OFF");
+    openIsland({
+      title: "Servicio de Maca Connect detenido",
+      sub: (snap && snap.error) || "Activa el servicio local para conectar con tu teléfono.",
+      led: "hot",
+      actions: [{ label: "Iniciar servicio", variant: "primary", onClick: () => startDaemon() }],
+    });
     return;
   }
 
@@ -302,42 +525,59 @@ function renderDeviceColumn() {
   const tel = snap.telemetry && snap.telemetry[0];
 
   if (primaryDev) {
-    nameEl.textContent = tel ? tel.device_name : primaryDev.name;
-    dotEl.className = "dot";
-    subEl.textContent = st.paired_count > 1 ? `${st.paired_count} enlazados · Wi-Fi` : "Conectado · Wi-Fi local";
+    brandLed.className = "brand-led";
+    oledLed.className = "brand-led";
+    oledDev.textContent = tel ? tel.device_name : primaryDev.name;
+    if (!installState.running) {
+      setOledTicker(st.paired_count > 1 ? `${st.paired_count} DISPOSITIVOS EN RED LOCAL` : "ENLACE WI-FI SEGURO ACTIVO", "LIVE");
+    }
   } else {
-    nameEl.textContent = "Sin teléfono";
-    dotEl.className = "dot warn";
-    subEl.textContent = "Listo para emparejar";
+    brandLed.className = "brand-led warn";
+    oledLed.className = "brand-led warn";
+    oledDev.textContent = "Sin teléfono";
+    if (!installState.running) {
+      setOledTicker("ABRE ENLACE PARA ESCANEAR QR", "WAIT");
+    }
   }
 
   if (tel && tel.battery_percent != null) {
-    batFill.style.width = `${tel.battery_percent}%`;
-    batTxt.textContent = `${tel.battery_percent}%${tel.charging ? " · Cargando" : ""}`;
+    const lit = Math.round((tel.battery_percent / 100) * segs.length);
+    const low = tel.battery_percent <= 20;
+    segs.forEach((s, idx) => {
+      s.className = "led-seg" + (idx < lit ? (low ? " on low" : " on") : "");
+    });
+    oledBatTxt.textContent = `${tel.battery_percent}%${tel.charging ? "+" : ""}`;
   } else {
-    batFill.style.width = primaryDev ? "100%" : "0%";
-    batTxt.textContent = primaryDev ? "Wi-Fi activo" : "—";
+    segs.forEach((s, idx) => {
+      s.className = "led-seg" + (primaryDev && idx < 10 ? " on idle-link" : "");
+    });
+    oledBatTxt.textContent = primaryDev ? "WI-FI" : "IDLE";
   }
 
-  // Estado espejo scrcpy
+  // Estado de la tecla Pantalla (Instalador 1-clic sin terminal)
   const scr = snap.scrcpy || {};
-  mirrorBtn.classList.toggle("ready", !!(scr.scrcpy_installed && scr.device_connected));
-  if (scr.scrcpy_installed && scr.device_connected) {
-    mirrorLbl.textContent = "Espejo listo";
-    mirrorBtn.title = `Abrir pantalla de ${scr.device_label}`;
+  if (installState.running || snap.mirror_installing) {
+    mirrorLed.className = "key-led hot";
+    mirrorLbl.textContent = "Instalando...";
+    mirrorSub.textContent = "Ver progreso arriba";
   } else if (!scr.scrcpy_installed) {
+    mirrorLed.className = "key-led warn";
     mirrorLbl.textContent = "Pantalla";
-    mirrorBtn.title = "Instala scrcpy para controlar la pantalla del teléfono";
+    mirrorSub.textContent = "Instalar en 1 clic";
+  } else if (scr.device_connected) {
+    mirrorLed.className = "key-led ok";
+    mirrorLbl.textContent = "Espejo listo";
+    mirrorSub.textContent = scr.device_label || "Abrir pantalla";
   } else {
+    mirrorLed.className = "key-led";
     mirrorLbl.textContent = "Pantalla";
-    mirrorBtn.title = "Conecta tu teléfono por USB o ADB Wi-Fi para ver su pantalla";
+    mirrorSub.textContent = "Conecta USB / ADB";
   }
 
-  // Diagnóstico discreto en pestaña Dispositivos
   const dNet = document.getElementById("diag-net");
   const dVer = document.getElementById("diag-ver");
-  if (dNet) dNet.textContent = `${st.host_name} · http://${st.lan_ip}:${st.port}${st.mdns_active ? " · mDNS" : ""}`;
-  if (dVer) dVer.textContent = `Maca Connect v${st.version}`;
+  if (dNet) dNet.textContent = `${st.host_name.toUpperCase()} · ${st.lan_ip}:${st.port}${st.mdns_active ? " · MDNS" : ""}`;
+  if (dVer) dVer.textContent = `MACA OPTICAL DECK v${st.version}`;
 }
 
 function applyMediaToUi(m) {
@@ -345,11 +585,11 @@ function applyMediaToUi(m) {
   mediaState = Object.assign({}, mediaState, m);
   const playing = (m.status || "").toLowerCase() === "playing";
   document.getElementById("media-title").textContent = m.title || "Sin reproducción";
-  document.getElementById("media-artist").textContent = m.artist || "Audio del PC";
+  document.getElementById("media-artist").textContent = m.artist || "Gira el dial para ajustar el audio";
   document.getElementById("media-play-btn").innerHTML = playing ? SVG_PAUSE : SVG_PLAY;
 
   const cover = document.getElementById("media-cover");
-  const fb = document.getElementById("media-fallback");
+  const aura = document.getElementById("dial-aura");
   const sig = `${m.title || ""}|${m.art_url || ""}|${m.has_local_art ? "1" : "0"}`;
   if (sig !== lastArtSig) {
     lastArtSig = sig;
@@ -362,17 +602,105 @@ function applyMediaToUi(m) {
     if (src) {
       cover.src = src;
       cover.style.display = "block";
-      fb.style.display = "none";
+      aura.style.backgroundImage = `url("${src}")`;
+      aura.style.opacity = "0.95";
     } else {
       cover.style.display = "none";
-      fb.style.display = "block";
+      aura.style.opacity = "0";
     }
   }
-  if (!scrubDragging) {
-    updateScrubVisual(mediaState.position_secs || 0, mediaState.length_secs || 0);
+  if (!dialDragging) renderDialVisual();
+}
+
+/* --- INSTALADOR EN 1 CLIC SIN TERMINAL (ISLA ÓPTICA) --- */
+async function startMirrorInstall() {
+  installState = { running: true, stage: "auth", message: "Esperando autorización en Maca OS..." };
+  renderOledAndKeycaps();
+  setOledTicker("INSTALANDO COMPLEMENTO DE PANTALLA...", "INST");
+  openIsland({
+    title: "Instalando pantalla del teléfono",
+    sub: "Autoriza con tu contraseña de Maca OS en la ventana del sistema.",
+    led: "hot",
+    progress: 18,
+    actions: [{ label: "Instalando...", disabled: true, onClick: () => {} }],
+  });
+  try {
+    await invoke("cmd_install_mirror_deps");
+  } catch (e) {
+    installState.running = false;
+    openIsland({
+      title: "No se pudo iniciar la instalación",
+      sub: String(e),
+      led: "hot",
+      actions: [{ label: "Reintentar", variant: "primary", onClick: () => startMirrorInstall() }],
+    });
+    renderOledAndKeycaps();
   }
 }
 
+async function handleMirrorKey() {
+  const scr = (snap && snap.scrcpy) || {};
+  if (installState.running || (snap && snap.mirror_installing)) {
+    openIsland({
+      title: "Instalando pantalla del teléfono",
+      sub: installState.message || "Descargando scrcpy y herramientas ADB...",
+      led: "hot",
+      progress: 55,
+    });
+    return;
+  }
+
+  if (!scr.scrcpy_installed) {
+    openIsland({
+      title: "Complemento de pantalla del teléfono",
+      sub: "Instala scrcpy y herramientas ADB en 1 clic sin abrir la terminal.",
+      led: "warn",
+      actions: [
+        { label: "Instalar complemento", variant: "primary", onClick: () => startMirrorInstall() },
+      ],
+    });
+    return;
+  }
+
+  if (!scr.device_connected) {
+    openIsland({
+      title: "Esperando teléfono por USB o ADB",
+      sub: "Conecta el cable USB con Depuración USB activada en tu teléfono y vuelve a pulsar.",
+      led: "warn",
+      actions: [
+        {
+          label: "Verificar ahora",
+          variant: "primary",
+          onClick: async () => {
+            await refreshAll(false);
+            const updated = (snap && snap.scrcpy) || {};
+            if (updated.device_connected) {
+              closeIsland();
+              launchMirror();
+            } else {
+              showToast("Aún no se detecta el teléfono por ADB");
+            }
+          },
+        },
+      ],
+    });
+    return;
+  }
+
+  launchMirror();
+}
+
+async function launchMirror() {
+  try {
+    const label = await invoke("cmd_launch_scrcpy");
+    showToast(`Abriendo pantalla de ${label}`);
+    setOledTicker(`ESPEJO ACTIVO · ${label.toUpperCase()}`, "SCR");
+  } catch (e) {
+    showToast(String(e));
+  }
+}
+
+/* --- RENDERIZADO DIFERENCIAL DE LISTAS --- */
 function renderNotifications() {
   const items = (snap && snap.notifications) || [];
   const sig = JSON.stringify(items);
@@ -385,7 +713,7 @@ function renderNotifications() {
   const list = document.getElementById("notif-list");
   list.innerHTML = "";
   if (!items.length) {
-    list.innerHTML = `<div class="quiet-note">Sin notificaciones recientes. Cuando lleguen mensajes o códigos de verificación a tu teléfono, aparecerán aquí automáticamente.</div>`;
+    list.innerHTML = `<div class="quiet-note">Sin notificaciones nuevas. Los mensajes y códigos de verificación aparecerán aquí automáticamente.</div>`;
     return;
   }
 
@@ -402,7 +730,7 @@ function renderNotifications() {
     if (otp) {
       const btn = document.createElement("button");
       btn.className = "otp-btn";
-      btn.textContent = `Copiar código ${otp}`;
+      btn.textContent = `Copiar ${otp}`;
       btn.onclick = async () => {
         await invoke("cmd_set_clipboard", { text: otp });
         showToast(`Código ${otp} copiado`);
@@ -424,8 +752,8 @@ function renderFiles() {
   const photos = incoming.filter(f => f.is_image);
   const others = incoming.filter(f => !f.is_image);
   document.getElementById("cnt-files").textContent = String(incoming.length + shared.length);
+  requestAnimationFrame(updateTabSpring);
 
-  // Compartidos hacia el teléfono
   const sharedWrap = document.getElementById("shared-wrap");
   const sharedList = document.getElementById("shared-list");
   sharedWrap.classList.toggle("hidden", shared.length === 0);
@@ -435,18 +763,17 @@ function renderFiles() {
     row.className = "row-item";
     row.innerHTML = `<div class="row-main"><div class="row-title"></div><div class="row-meta"></div></div><div class="row-acts"><button class="btn danger xs">Quitar</button></div>`;
     row.querySelector(".row-title").textContent = f.name;
-    row.querySelector(".row-meta").textContent = `${fmtBytes(f.size_bytes)} · Disponible en tu teléfono`;
+    row.querySelector(".row-meta").textContent = `${fmtBytes(f.size_bytes)} · Listo en tu teléfono`;
     row.querySelector("button").onclick = () => unshareFile(f.name);
     sharedList.appendChild(row);
   }
 
-  // Galería principal de fotos recibidas
   const port = (snap && snap.daemon_port) || 47291;
   const grid = document.getElementById("photo-grid");
   grid.innerHTML = "";
   if (!photos.length) {
     grid.style.display = "block";
-    grid.innerHTML = `<div class="quiet-note" style="margin:0;">Las fotos que envíes desde tu teléfono aparecerán aquí con vista previa y copia directa al portapapeles.</div>`;
+    grid.innerHTML = `<div class="quiet-note">Las fotos enviadas desde tu teléfono aparecerán aquí con vista previa y copia al portapapeles.</div>`;
   } else {
     grid.style.display = "grid";
     for (const p of photos) {
@@ -471,7 +798,6 @@ function renderFiles() {
     }
   }
 
-  // Mini tira de 4 fotos para Modo Compacto (Quick Popover)
   const cPhotos = document.getElementById("compact-photos");
   cPhotos.innerHTML = "";
   cPhotos.classList.toggle("hidden", photos.length === 0);
@@ -479,14 +805,13 @@ function renderFiles() {
     const url = `http://127.0.0.1:${port}/local/incoming/raw/${encodeURIComponent(p.name)}`;
     const box = document.createElement("div");
     box.className = "compact-photo";
-    box.title = `${p.name} (clic para copiar imagen)`;
+    box.title = `${p.name} (clic para copiar)`;
     box.innerHTML = `<img loading="lazy" alt="">`;
     box.querySelector("img").src = url;
     box.onclick = () => copyImageToClipboard(p.path);
     cPhotos.appendChild(box);
   }
 
-  // Otros archivos recibidos
   const othersWrap = document.getElementById("others-wrap");
   const otherList = document.getElementById("incoming-other-list");
   othersWrap.classList.toggle("hidden", others.length === 0);
@@ -509,11 +834,10 @@ function renderClipboard() {
   if (sig === lastClipSig) return;
   lastClipSig = sig;
 
-  // Botón rápido en modo compacto
   const cClip = document.getElementById("compact-clip");
   if (items.length) {
     cClip.classList.remove("hidden");
-    cClip.textContent = `Portapapeles: ${items[0].text.replace(/\s+/g, " ").slice(0, 52)}`;
+    cClip.textContent = `Portapapeles: ${items[0].text.replace(/\s+/g, " ").slice(0, 50)}`;
   } else {
     cClip.classList.add("hidden");
   }
@@ -521,7 +845,7 @@ function renderClipboard() {
   const list = document.getElementById("clip-list");
   list.innerHTML = "";
   if (!items.length) {
-    list.innerHTML = `<div class="row-item"><div class="row-meta">El historial está vacío. Copia texto en tu PC o teléfono para sincronizarlo.</div></div>`;
+    list.innerHTML = `<div class="row-item"><div class="row-meta">Historial vacío. Copia texto en tu PC o teléfono para verlo aquí.</div></div>`;
     return;
   }
 
@@ -530,7 +854,7 @@ function renderClipboard() {
     const row = document.createElement("div");
     row.className = "row-item";
     row.innerHTML = `<div class="row-main"><div><span class="clip-tag"></span></div><div class="clip-txt selectable"></div></div><div class="row-acts"><button class="btn xs copy">Copiar</button></div>`;
-    row.querySelector(".clip-tag").textContent = c.source === "pc" ? "PC" : "Teléfono";
+    row.querySelector(".clip-tag").textContent = c.source === "pc" ? "PC" : "MÓVIL";
     row.querySelector(".clip-txt").textContent = c.text;
     row.querySelector(".copy").onclick = async () => {
       await invoke("cmd_set_clipboard", { text: c.text });
@@ -540,7 +864,6 @@ function renderClipboard() {
       const ob = document.createElement("button");
       ob.className = "btn accent xs";
       ob.textContent = otp;
-      ob.title = `Copiar código ${otp}`;
       ob.onclick = async () => {
         await invoke("cmd_set_clipboard", { text: otp });
         showToast(`Código ${otp} copiado`);
@@ -558,10 +881,12 @@ function renderDevices() {
   lastDevsSig = sig;
 
   document.getElementById("cnt-devs").textContent = String(devs.length);
+  requestAnimationFrame(updateTabSpring);
+
   const list = document.getElementById("devices-list");
   list.innerHTML = "";
   if (!devs.length) {
-    list.innerHTML = `<div class="row-item"><div class="row-meta">Ningún teléfono enlazado todavía. Escanea el código QR de arriba.</div></div>`;
+    list.innerHTML = `<div class="row-item"><div class="row-meta">Ningún teléfono autorizado todavía. Escanea el código QR de arriba.</div></div>`;
     return;
   }
 
@@ -580,19 +905,17 @@ async function refreshAll(manual) {
   try {
     snap = await invoke("cmd_snapshot");
     applyTheme(snap.theme);
-    if (typeof snap.compact_mode === "boolean" && snap.compact_mode !== isCompact && !window._booted) {
+    if (snap.volume && snap.volume.available && !dialDragging && pendingVol === null) {
+      volumeState = snap.volume;
+    }
+    if (typeof snap.compact_mode === "boolean" && !window._booted) {
       applyCompactUi(snap.compact_mode);
     }
     window._booted = true;
 
-    const off = document.getElementById("offline-banner");
-    off.classList.toggle("hidden", snap.daemon_online);
-    if (!snap.daemon_online && snap.error) {
-      document.getElementById("offline-msg").textContent = snap.error;
-    }
-
-    renderDeviceColumn();
+    renderOledAndKeycaps();
     if (snap.media) applyMediaToUi(snap.media);
+    renderDialVisual();
     renderNotifications();
     renderFiles();
     renderClipboard();
@@ -610,16 +933,7 @@ async function refreshAll(manual) {
   }
 }
 
-/* --- ACCIONES --- */
-async function launchMirror() {
-  try {
-    const label = await invoke("cmd_launch_scrcpy");
-    showToast(`Abriendo pantalla de ${label}`);
-  } catch (e) {
-    showToast(String(e));
-  }
-}
-
+/* --- ACCIONES GENERALES --- */
 async function loadPairTicket() {
   const frame = document.getElementById("qr-frame");
   frame.innerHTML = `<span style="color:#52525b;font-size:11.5px;">Generando QR...</span>`;
@@ -644,27 +958,23 @@ async function copyPairUrl() {
   await invoke("cmd_set_clipboard", { text: currentTicket.url });
   showToast("Enlace copiado");
 }
-
 async function copyPairPin() {
   if (!currentTicket) return;
   await invoke("cmd_set_clipboard", { text: currentTicket.pin });
   showToast("PIN copiado");
 }
-
 async function copyLatestClip() {
   const items = (snap && snap.clipboard) || [];
   if (!items.length) return;
   await invoke("cmd_set_clipboard", { text: items[0].text });
   showToast("Portapapeles copiado");
 }
-
 async function copyImageToClipboard(path) {
   try {
     await invoke("cmd_copy_image_clipboard", { path });
-    showToast("Imagen copiada (lista para Ctrl+V)");
+    showToast("Imagen copiada (Ctrl+V listo)");
   } catch (e) { showToast(String(e)); }
 }
-
 async function deleteIncomingFile(name) {
   try {
     await invoke("cmd_delete_incoming_file", { name });
@@ -672,7 +982,6 @@ async function deleteIncomingFile(name) {
     await refreshAll(false);
   } catch (e) { showToast(String(e)); }
 }
-
 async function pickAndShare() {
   try {
     const n = await invoke("cmd_pick_and_share");
@@ -682,7 +991,6 @@ async function pickAndShare() {
     }
   } catch (e) { showToast(String(e)); }
 }
-
 async function unshareFile(name) {
   try {
     await invoke("cmd_unshare_file", { name });
@@ -690,7 +998,6 @@ async function unshareFile(name) {
     await refreshAll(false);
   } catch (e) { showToast(String(e)); }
 }
-
 async function clearNotifications() {
   try {
     await invoke("cmd_clear_notifications");
@@ -698,7 +1005,6 @@ async function clearNotifications() {
     await refreshAll(false);
   } catch (e) { showToast(String(e)); }
 }
-
 async function sendClipboard() {
   const box = document.getElementById("clip-input");
   const text = box.value;
@@ -710,7 +1016,6 @@ async function sendClipboard() {
     await refreshAll(false);
   } catch (e) { showToast(String(e)); }
 }
-
 async function revokeDevice(id, name) {
   try {
     await invoke("cmd_revoke_device", { id });
@@ -718,20 +1023,18 @@ async function revokeDevice(id, name) {
     await refreshAll(false);
   } catch (e) { showToast(String(e)); }
 }
-
 async function mediaAction(action) {
   try {
     await invoke("cmd_media_action", { action });
     setTimeout(() => refreshAll(false), 220);
   } catch (_) {}
 }
-
 async function startDaemon() {
   const ok = await invoke("cmd_start_daemon");
   showToast(ok ? "Servicio iniciado" : "No se pudo iniciar");
+  if (ok) closeIsland();
   await refreshAll(false);
 }
-
 function openDownloads() {
   if (snap && snap.status && snap.status.incoming_dir) {
     invoke("cmd_open_folder", { path: snap.status.incoming_dir });
@@ -751,17 +1054,17 @@ function copyLightboxImage() { if (lightboxPath) copyImageToClipboard(lightboxPa
 
 /* --- PALETA DE COMANDOS CTRL+K --- */
 const PALETTE_COMMANDS = [
+  { label: "Abrir o instalar pantalla del teléfono", hint: "Espejo", run: () => handleMirrorKey() },
   { label: "Enviar archivos al teléfono", hint: "Selector", run: () => pickAndShare() },
-  { label: "Abrir pantalla del teléfono (scrcpy)", hint: "Espejo", run: () => launchMirror() },
-  { label: "Alternar modo rápido compacto", hint: "Vista", run: () => toggleCompactMode() },
-  { label: "Mostrar código QR de emparejamiento", hint: "Dispositivos", run: () => { selectTab("devices"); loadPairTicket(); } },
+  { label: "Dial Óptico en modo Volumen", hint: "Audio", run: () => setDialMode("vol") },
+  { label: "Dial Óptico en modo Pista", hint: "Audio", run: () => setDialMode("seek") },
+  { label: "Silenciar / Reactivar audio del PC", hint: "Audio", run: () => toggleMute() },
+  { label: "Alternar modo rápido compacto", hint: "Ventana", run: () => toggleCompactMode() },
+  { label: "Mostrar código QR de emparejamiento", hint: "Enlace", run: () => { selectTab("devices"); loadPairTicket(); } },
   { label: "Abrir carpeta Descargas/MacaConnect", hint: "Archivos", run: () => openDownloads() },
-  { label: "Ver Fotos y Archivos", hint: "Pestaña", run: () => selectTab("files") },
-  { label: "Ver Portapapeles vivo", hint: "Pestaña", run: () => selectTab("clipboard") },
-  { label: "Reproducir / Pausar audio", hint: "Multimedia", run: () => mediaAction("play-pause") },
+  { label: "Reproducir / Pausar música", hint: "Multimedia", run: () => mediaAction("play-pause") },
   { label: "Siguiente pista", hint: "Multimedia", run: () => mediaAction("next") },
   { label: "Pista anterior", hint: "Multimedia", run: () => mediaAction("previous") },
-  { label: "Limpiar notificaciones", hint: "Avisos", run: () => clearNotifications() },
   { label: "Ocultar ventana en la bandeja", hint: "Ventana", run: () => hideToTray() },
 ];
 
@@ -825,15 +1128,17 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape") {
     if (!document.getElementById("lightbox").classList.contains("hidden")) closeLightbox();
+    else if (document.getElementById("optical-island").classList.contains("expanded") && !installState.running) closeIsland();
     else if (isCompact) hideToTray();
   }
 });
 
+window.addEventListener("resize", () => requestAnimationFrame(updateTabSpring));
 document.addEventListener("visibilitychange", () => syncSpectrumLifecycle());
 
 (async function boot() {
-  updatePhoneClock();
-  setInterval(updatePhoneClock, 15000);
+  updateOledClock();
+  setInterval(updateOledClock, 15000);
 
   await listen("maca-nav", (e) => selectTab(String(e.payload)));
   await listen("maca-compact", (e) => applyCompactUi(!!e.payload));
@@ -843,13 +1148,51 @@ document.addEventListener("visibilitychange", () => syncSpectrumLifecycle());
   await listen("maca-toast", (e) => showToast(String(e.payload)));
   await listen("maca-refresh", () => refreshAll(false));
 
+  await listen("maca-install-progress", (e) => {
+    const p = e.payload || {};
+    installState = { running: !!p.running, stage: p.stage || "", message: p.message || "" };
+    const pctMap = { auth: 20, sync: 42, download: 66, verify: 82, install: 92, done: 100 };
+    const pct = pctMap[p.stage] || 50;
+
+    if (p.running) {
+      setOledTicker((p.message || "INSTALANDO...").toUpperCase(), "INST");
+      openIsland({
+        title: "Instalando pantalla del teléfono",
+        sub: p.message || "Procesando paquetes en Maca OS...",
+        led: "hot",
+        progress: pct,
+      });
+    } else if (p.success) {
+      setOledTicker("COMPLEMENTO DE PANTALLA LISTO", "OK");
+      openIsland({
+        title: "Pantalla del teléfono instalada",
+        sub: "Conecta tu móvil por USB (o ADB Wi-Fi) y pulsa la tecla Pantalla.",
+        led: "ok",
+        progress: 100,
+        autoCloseMs: 5500,
+      });
+    } else {
+      setOledTicker("INSTALACIÓN CANCELADA O CON ERROR", "ERR");
+      openIsland({
+        title: "No se completó la instalación",
+        sub: p.message || "Inténtalo nuevamente.",
+        led: "hot",
+        actions: [{ label: "Reintentar", variant: "primary", onClick: () => startMirrorInstall() }],
+      });
+    }
+    renderOledAndKeycaps();
+  });
+
   await refreshAll(false);
+  requestAnimationFrame(updateTabSpring);
+  setTimeout(updateTabSpring, 180);
+
   setInterval(() => { if (!document.hidden) refreshAll(false); }, 8000);
   setInterval(() => {
-    if (document.hidden || scrubDragging) return;
+    if (document.hidden || dialDragging) return;
     if ((mediaState.status || "").toLowerCase() === "playing" && mediaState.length_secs > 0) {
       mediaState.position_secs = Math.min(mediaState.length_secs, (mediaState.position_secs || 0) + 1);
-      updateScrubVisual(mediaState.position_secs, mediaState.length_secs);
+      if (dialMode === "seek") renderDialVisual();
     }
   }, 1000);
 })();

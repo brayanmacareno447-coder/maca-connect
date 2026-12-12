@@ -7,7 +7,7 @@ use maca_connect_proto::{
 };
 use std::{
     env, fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -455,6 +455,244 @@ pub fn delete_incoming_file(name: &str) -> Result<(), String> {
     fs::remove_file(&target).map_err(|e| format!("No se pudo eliminar: {}", e))
 }
 
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AudioVolumeState {
+    pub percent: u8,
+    pub muted: bool,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InstallProgressEvent {
+    pub stage: String,
+    pub message: String,
+    pub running: bool,
+    pub success: Option<bool>,
+}
+
+pub fn parse_wpctl_volume(raw: &str) -> Option<(u8, bool)> {
+    let idx = raw.find("Volume:")?;
+    let rest = raw[idx + 7..].trim();
+    let num_str = rest.split_whitespace().next()?;
+    let val: f32 = num_str.parse().ok()?;
+    let pct = (val * 100.0).round().clamp(0.0, 100.0) as u8;
+    let muted = raw.to_ascii_uppercase().contains("MUTED");
+    Some((pct, muted))
+}
+
+pub fn parse_pactl_volume(raw: &str) -> Option<u8> {
+    for tok in raw.split_whitespace() {
+        if let Some(num) = tok.strip_suffix('%') {
+            if let Ok(v) = num.parse::<u16>() {
+                return Some(v.min(100) as u8);
+            }
+        }
+    }
+    None
+}
+
+pub fn get_system_volume() -> AudioVolumeState {
+    if let Ok(out) = Command::new("wpctl")
+        .args(["get-volume", "@DEFAULT_AUDIO_SINK@"])
+        .output()
+    {
+        if out.status.success() {
+            if let Some((percent, muted)) =
+                parse_wpctl_volume(&String::from_utf8_lossy(&out.stdout))
+            {
+                return AudioVolumeState {
+                    percent,
+                    muted,
+                    available: true,
+                };
+            }
+        }
+    }
+
+    if let Ok(out) = Command::new("pactl")
+        .args(["get-sink-volume", "@DEFAULT_SINK@"])
+        .output()
+    {
+        if out.status.success() {
+            if let Some(percent) = parse_pactl_volume(&String::from_utf8_lossy(&out.stdout)) {
+                let muted = Command::new("pactl")
+                    .args(["get-sink-mute", "@DEFAULT_SINK@"])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("yes"))
+                    .unwrap_or(false);
+                return AudioVolumeState {
+                    percent,
+                    muted,
+                    available: true,
+                };
+            }
+        }
+    }
+
+    AudioVolumeState {
+        percent: 0,
+        muted: false,
+        available: false,
+    }
+}
+
+pub fn set_system_volume(percent: u8) -> Result<AudioVolumeState, String> {
+    let clamped = percent.min(100);
+    let arg = format!("{}%", clamped);
+
+    let ok_wpctl = Command::new("wpctl")
+        .args(["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", &arg])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+
+    let ok = if ok_wpctl {
+        true
+    } else {
+        Command::new("pactl")
+            .args(["set-sink-volume", "@DEFAULT_SINK@", &arg])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+
+    if !ok {
+        return Err("No se pudo ajustar el volumen del sistema".to_string());
+    }
+
+    let mut st = get_system_volume();
+    if !st.available {
+        st.percent = clamped;
+        st.available = true;
+    }
+    Ok(st)
+}
+
+pub fn toggle_system_mute() -> Result<AudioVolumeState, String> {
+    let ok_wpctl = Command::new("wpctl")
+        .args(["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+
+    let ok = if ok_wpctl {
+        true
+    } else {
+        Command::new("pactl")
+            .args(["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+
+    if !ok {
+        return Err("No se pudo alternar el silencio".to_string());
+    }
+    Ok(get_system_volume())
+}
+
+pub fn install_mirror_deps<F>(mut on_progress: F) -> Result<(), String>
+where
+    F: FnMut(&str, &str),
+{
+    let current = check_scrcpy_status();
+    if current.scrcpy_installed && current.adb_installed {
+        on_progress("done", "Complemento de pantalla ya instalado");
+        return Ok(());
+    }
+
+    on_progress("auth", "Esperando autorización en Maca OS...");
+
+    let mut child = Command::new("pkexec")
+        .args([
+            "/usr/bin/pacman",
+            "-Syu",
+            "--needed",
+            "--noconfirm",
+            "scrcpy",
+            "android-tools",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("No se pudo lanzar el instalador gráfico (pkexec): {}", e))?;
+
+    let stderr_handle = child.stderr.take().map(|err| {
+        std::thread::spawn(move || {
+            let mut buf = String::new();
+            let mut r = err;
+            let _ = r.read_to_string(&mut buf);
+            buf
+        })
+    });
+
+    if let Some(stdout) = child.stdout.take() {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            let low = line.to_lowercase();
+            if low.contains("sincronizando") || low.contains("synchronizing") {
+                on_progress("sync", "Sincronizando repositorios de Maca OS...");
+            } else if low.contains("descargando")
+                || low.contains("downloading")
+                || low.contains("obteniendo")
+                || low.contains("retrieving")
+            {
+                on_progress("download", "Descargando scrcpy y herramientas ADB...");
+            } else if low.contains("comprobando") || low.contains("checking") {
+                on_progress("verify", "Verificando paquetes descargados...");
+            } else if low.contains("instalando")
+                || low.contains("installing")
+                || low.contains("actualizando")
+                || low.contains("upgrading")
+            {
+                on_progress("install", "Instalando complemento de pantalla...");
+            }
+        }
+    }
+
+    let status = child
+        .wait()
+        .map_err(|e| format!("Error esperando al instalador: {}", e))?;
+    let err_txt = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    if status.success() {
+        let after = check_scrcpy_status();
+        if after.scrcpy_installed {
+            on_progress("done", "Complemento instalado · Pantalla lista");
+            return Ok(());
+        }
+        return Err("La instalación terminó pero scrcpy no aparece disponible".to_string());
+    }
+
+    match status.code() {
+        Some(126) | Some(127) => Err("Instalación cancelada por el usuario".to_string()),
+        _ => {
+            let detail = err_txt
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("No se pudo completar la instalación")
+                .trim()
+                .to_string();
+            Err(detail)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -481,5 +719,16 @@ R5CX40ABCD1	device usb:1-2 product:a35x model:SM_A356E device:a35x
         assert_eq!(parse_adb_devices_output("List of devices attached
 
 "), None);
+    }
+
+    #[test]
+    fn parses_wpctl_and_pactl_volume_outputs() {
+        assert_eq!(parse_wpctl_volume("Volume: 0.65"), Some((65, false)));
+        assert_eq!(parse_wpctl_volume("Volume: 0.42 [MUTED]"), Some((42, true)));
+        assert_eq!(parse_wpctl_volume("Volume: 1.25"), Some((100, false)));
+        assert_eq!(
+            parse_pactl_volume("Volume: front-left: 42598 /  65% / -11.21 dB, front-right: 42598 /  65%"),
+            Some(65)
+        );
     }
 }
