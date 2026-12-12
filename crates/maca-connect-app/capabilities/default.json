@@ -1,0 +1,8 @@
+{
+  "identifier": "default",
+  "description": "Permisos principales de Maca Connect",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}

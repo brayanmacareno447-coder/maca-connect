@@ -1,779 +1,319 @@
-mod api;
-mod theme;
+mod daemon;
 
-use api::{
-    create_pair_ticket, fetch_status, format_bytes, open_folder, pick_files_native,
-    read_local_files, revoke_device, share_file, spawn_ws_listener, start_daemon_service,
-    unshare_file, LocalFileItem, UiMsg,
+use maca_connect_proto::{
+    ClipboardEntry, LocalFilesResponse, MediaStatus, PairTicket, PhoneNotification,
+    PhoneTelemetry, StatusResponse, ThemeAccent,
 };
-use eframe::egui::{self, Color32, Margin, RichText, Rounding, Stroke};
-use maca_connect_proto::{PairTicket, StatusResponse};
-use std::{
-    path::PathBuf,
-    sync::{
-        mpsc::{self, Receiver, Sender},
-        Arc,
-    },
-    thread,
-    time::{Duration, Instant},
+use serde::Serialize;
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    DragDropEvent, Emitter, Manager, WindowEvent,
 };
-use theme::{build_app_icon, build_qr_matrix, ObsidianTheme};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    Overview,
-    Pair,
-    Files,
-    Devices,
-}
-
-struct MacaConnectApp {
-    theme: ObsidianTheme,
-    tab: Tab,
-    tx: Sender<UiMsg>,
-    rx: Receiver<UiMsg>,
+#[derive(Serialize)]
+struct DashboardSnapshot {
+    daemon_port: u16,
+    daemon_online: bool,
+    error: Option<String>,
     status: Option<StatusResponse>,
-    daemon_err: Option<String>,
-    ticket: Option<PairTicket>,
-    qr_matrix: Option<(usize, Vec<bool>)>,
-    shared_files: Vec<LocalFileItem>,
-    incoming_files: Vec<LocalFileItem>,
-    activity: Vec<String>,
-    toast: Option<(String, bool, Instant)>,
-    last_poll: Instant,
+    files: LocalFilesResponse,
+    telemetry: Vec<PhoneTelemetry>,
+    notifications: Vec<PhoneNotification>,
+    clipboard: Vec<ClipboardEntry>,
+    media: Option<MediaStatus>,
+    theme: ThemeAccent,
 }
 
-impl MacaConnectApp {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let theme = ObsidianTheme::load_from_maca_os();
-        theme.apply(&cc.egui_ctx);
-
-        let (tx, rx) = mpsc::channel();
-        spawn_ws_listener(cc.egui_ctx.clone(), tx.clone());
-
-        let mut app = Self {
-            theme,
-            tab: Tab::Overview,
-            tx,
-            rx,
-            status: None,
-            daemon_err: None,
-            ticket: None,
-            qr_matrix: None,
-            shared_files: Vec::new(),
-            incoming_files: Vec::new(),
-            activity: vec!["Maca Connect listo en la red Wi-Fi local".to_string()],
-            toast: None,
-            last_poll: Instant::now(),
-        };
-        app.request_refresh(&cc.egui_ctx);
-        app
-    }
-
-    fn push_toast(&mut self, text: impl Into<String>, is_err: bool) {
-        self.toast = Some((text.into(), is_err, Instant::now() + Duration::from_secs(3)));
-    }
-
-    fn request_refresh(&self, ctx: &egui::Context) {
-        let tx = self.tx.clone();
-        let ctx = ctx.clone();
-        thread::spawn(move || {
-            let res = fetch_status();
-            let files = res.as_ref().ok().map(|st| read_local_files(&st.incoming_dir));
-            let _ = tx.send(UiMsg::Status(res));
-            if let Some((shared, incoming)) = files {
-                let _ = tx.send(UiMsg::Files { shared, incoming });
-            }
-            ctx.request_repaint();
+#[tauri::command]
+async fn cmd_snapshot() -> Result<DashboardSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let port = daemon::daemon_port();
+        let theme = daemon::fetch_theme().unwrap_or(ThemeAccent {
+            primary: "#7aa2f7".into(),
+            secondary: "#bb9af7".into(),
+            cyan: "#7dcfff".into(),
         });
-    }
-
-    fn request_pair_ticket(&self, ctx: &egui::Context) {
-        let tx = self.tx.clone();
-        let ctx = ctx.clone();
-        thread::spawn(move || {
-            let _ = tx.send(UiMsg::PairTicket(create_pair_ticket()));
-            ctx.request_repaint();
-        });
-    }
-
-    fn share_paths(&self, paths: Vec<PathBuf>, ctx: &egui::Context) {
-        if paths.is_empty() {
-            return;
+        match daemon::fetch_status() {
+            Ok(status) => DashboardSnapshot {
+                daemon_port: port,
+                daemon_online: true,
+                error: None,
+                status: Some(status),
+                files: daemon::fetch_files().unwrap_or(LocalFilesResponse {
+                    shared: Vec::new(),
+                    incoming: Vec::new(),
+                }),
+                telemetry: daemon::fetch_telemetry().unwrap_or_default(),
+                notifications: daemon::fetch_notifications().unwrap_or_default(),
+                clipboard: daemon::fetch_clipboard_history().unwrap_or_default(),
+                media: daemon::fetch_media().ok(),
+                theme,
+            },
+            Err(e) => DashboardSnapshot {
+                daemon_port: port,
+                daemon_online: false,
+                error: Some(e),
+                status: None,
+                files: LocalFilesResponse {
+                    shared: Vec::new(),
+                    incoming: Vec::new(),
+                },
+                telemetry: Vec::new(),
+                notifications: Vec::new(),
+                clipboard: Vec::new(),
+                media: None,
+                theme,
+            },
         }
-        let tx = self.tx.clone();
-        let ctx = ctx.clone();
-        thread::spawn(move || {
-            let mut ok_count = 0usize;
-            let mut last_err = None;
-            for p in paths {
-                match share_file(&p) {
-                    Ok(_) => ok_count += 1,
-                    Err(e) => last_err = Some(e),
-                }
-            }
-            if ok_count > 0 {
-                let _ = tx.send(UiMsg::Toast {
-                    text: format!("{} archivo(s) listos en tu teléfono", ok_count),
-                    is_err: false,
-                });
-                let _ = tx.send(UiMsg::NeedRefresh);
-            } else if let Some(e) = last_err {
-                let _ = tx.send(UiMsg::Toast {
-                    text: e,
-                    is_err: true,
-                });
-            }
-            ctx.request_repaint();
-        });
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
 
-    fn drain_messages(&mut self, ctx: &egui::Context) {
-        let mut need_refresh = false;
-        while let Ok(msg) = self.rx.try_recv() {
-            match msg {
-                UiMsg::Status(Ok(st)) => {
-                    self.daemon_err = None;
-                    self.status = Some(st);
-                }
-                UiMsg::Status(Err(e)) => {
-                    self.daemon_err = Some(e);
-                    self.status = None;
-                }
-                UiMsg::PairTicket(Ok(t)) => {
-                    self.qr_matrix = build_qr_matrix(&t.url);
-                    self.ticket = Some(t);
-                }
-                UiMsg::PairTicket(Err(e)) => {
-                    self.push_toast(e, true);
-                }
-                UiMsg::Files { shared, incoming } => {
-                    self.shared_files = shared;
-                    self.incoming_files = incoming;
-                }
-                UiMsg::Toast { text, is_err } => {
-                    self.push_toast(text, is_err);
-                }
-                UiMsg::WsActivity(line) => {
-                    self.activity.insert(0, line);
-                    self.activity.truncate(12);
-                }
-                UiMsg::NeedRefresh => need_refresh = true,
+#[tauri::command]
+async fn cmd_create_pair() -> Result<PairTicket, String> {
+    tauri::async_runtime::spawn_blocking(daemon::create_pair_ticket)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_revoke_device(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::revoke_device(&id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_pick_and_share() -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let paths = daemon::pick_files_native();
+        let mut count = 0usize;
+        for p in paths {
+            if daemon::share_file(&p).is_ok() {
+                count += 1;
             }
         }
-        if need_refresh {
-            self.request_refresh(ctx);
-        }
+        Ok(count)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_unshare_file(name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::unshare_file(&name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_clear_notifications() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(daemon::clear_notifications)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_set_clipboard(text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::set_clipboard(&text))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_media_action(action: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::run_media_action(&action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_start_daemon() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let ok = daemon::start_daemon_service();
+        std::thread::sleep(std::time::Duration::from_millis(450));
+        ok
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_open_folder(path: String) {
+    daemon::open_folder(&path);
+}
+
+#[tauri::command]
+fn cmd_open_file(path: String) {
+    daemon::open_file(&path);
+}
+
+#[tauri::command]
+fn cmd_hide_to_tray(window: tauri::WebviewWindow) {
+    let _ = window.hide();
+}
+
+#[tauri::command]
+async fn cmd_media_seek(position_secs: f64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::seek_media(position_secs))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_copy_image_clipboard(path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::copy_image_to_clipboard(&path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cmd_extract_otp(text: String) -> Option<String> {
+    daemon::extract_otp_code(&text)
+}
+
+#[tauri::command]
+fn cmd_win_minimize(window: tauri::WebviewWindow) {
+    let _ = window.minimize();
+}
+
+#[tauri::command]
+fn cmd_win_toggle_maximize(window: tauri::WebviewWindow) {
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    } else {
+        let _ = window.maximize();
     }
+}
 
-    fn draw_header(&mut self, ctx: &egui::Context) {
-        let t = self.theme;
-        egui::TopBottomPanel::top("maca_header")
-            .frame(
-                egui::Frame::none()
-                    .fill(t.sidebar)
-                    .stroke(Stroke::new(1.0, t.border))
-                    .inner_margin(Margin::symmetric(18.0, 12.0)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let (badge_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(badge_rect, Rounding::same(10.0), t.accent);
-                    ui.painter().text(
-                        badge_rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "M",
-                        egui::FontId::proportional(18.0),
-                        Color32::from_rgb(7, 10, 20),
-                    );
+#[tauri::command]
+fn cmd_win_start_drag(window: tauri::WebviewWindow) {
+    let _ = window.start_dragging();
+}
 
-                    ui.add_space(4.0);
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Maca Connect").size(17.0).strong());
-                        let sub = if let Some(st) = &self.status {
-                            format!(
-                                "v{}  ·  http://{}:{}  ·  mDNS {}",
-                                st.version,
-                                st.lan_ip,
-                                st.port,
-                                if st.mdns_active { "activo" } else { "inactivo" }
-                            )
-                        } else {
-                            "Servicio desconectado".to_string()
-                        };
-                        ui.label(RichText::new(sub).size(11.5).color(t.muted));
-                    });
+#[tauri::command]
+fn cmd_quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Actualizar").clicked() {
-                            self.request_refresh(ctx);
-                        }
-                        ui.add_space(6.0);
-                        let (dot_col, txt) = if let Some(st) = &self.status {
-                            if st.paired_count > 0 {
-                                (t.ok, format!("{} enlazado(s)", st.paired_count))
-                            } else {
-                                (t.cyan, "Esperando teléfono".to_string())
-                            }
-                        } else {
-                            (t.warn, "Sin servicio".to_string())
-                        };
-                        egui::Frame::none()
-                            .fill(Color32::from_rgba_unmultiplied(
-                                dot_col.r(),
-                                dot_col.g(),
-                                dot_col.b(),
-                                32,
-                            ))
-                            .rounding(Rounding::same(99.0))
-                            .stroke(Stroke::new(1.0, dot_col))
-                            .inner_margin(Margin::symmetric(12.0, 5.0))
-                            .show(ui, |ui| {
-                                ui.label(RichText::new(txt).size(11.5).strong().color(dot_col));
-                            });
-                    });
-                });
-            });
-    }
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let show_i = MenuItem::with_id(app, "show", "Abrir Maca Connect", true, None::<&str>)?;
+            let qr_i = MenuItem::with_id(app, "qr", "Emparejar código QR", true, None::<&str>)?;
+            let dir_i = MenuItem::with_id(app, "dir", "Abrir carpeta Descargas", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_i, &qr_i, &dir_i, &quit_i])?;
 
-    fn draw_sidebar(&mut self, ctx: &egui::Context) {
-        let t = self.theme;
-        egui::SidePanel::left("maca_sidebar")
-            .resizable(false)
-            .exact_width(196.0)
-            .frame(
-                egui::Frame::none()
-                    .fill(t.sidebar)
-                    .stroke(Stroke::new(1.0, t.border))
-                    .inner_margin(Margin::symmetric(12.0, 14.0)),
-            )
-            .show(ctx, |ui| {
-                let items = [
-                    (Tab::Overview, "Resumen"),
-                    (Tab::Pair, "Emparejar QR"),
-                    (Tab::Files, "Archivos"),
-                    (Tab::Devices, "Dispositivos"),
-                ];
-                for (tab, label) in items {
-                    let active = self.tab == tab;
-                    let fill = if active {
-                        Color32::from_rgba_unmultiplied(t.accent.r(), t.accent.g(), t.accent.b(), 52)
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    let stroke = if active {
-                        Stroke::new(1.0, t.cyan)
-                    } else {
-                        Stroke::NONE
-                    };
-                    let btn = egui::Button::new(
-                        RichText::new(label)
-                            .size(14.0)
-                            .strong()
-                            .color(if active { t.text } else { t.muted }),
-                    )
-                    .min_size(egui::vec2(170.0, 38.0))
-                    .fill(fill)
-                    .stroke(stroke)
-                    .rounding(Rounding::same(12.0));
-
-                    if ui.add(btn).clicked() {
-                        self.tab = tab;
-                        if tab == Tab::Pair && self.ticket.is_none() {
-                            self.request_pair_ticket(ctx);
-                        }
-                        self.request_refresh(ctx);
-                    }
-                }
-
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                    if let Some(st) = self.status.clone() {
-                        if ui
-                            .add(
-                                egui::Button::new("Abrir Descargas")
-                                    .min_size(egui::vec2(170.0, 34.0)),
-                            )
-                            .clicked()
-                        {
-                            open_folder(&st.incoming_dir);
+            let mut tray = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("Maca Connect")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
                         }
                     }
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("Arrastra archivos aquí para enviarlos a tu teléfono.")
-                            .size(11.0)
-                            .color(t.muted),
-                    );
-                });
-            });
-    }
-
-    fn draw_overview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let t = self.theme;
-        if let Some(err) = self.daemon_err.clone() {
-            t.card_frame().show(ui, |ui| {
-                ui.label(RichText::new("Servicio en segundo plano detenido").size(15.0).strong().color(t.warn));
-                ui.label(RichText::new(err).color(t.muted));
-                ui.add_space(6.0);
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("Iniciar maca-connectd").strong().color(Color32::from_rgb(7, 10, 20)))
-                            .fill(t.accent),
-                    )
-                    .clicked()
-                {
-                    let tx = self.tx.clone();
-                    let ctx2 = ctx.clone();
-                    thread::spawn(move || {
-                        let ok = start_daemon_service();
-                        thread::sleep(Duration::from_millis(500));
-                        let _ = tx.send(UiMsg::Toast {
-                            text: if ok {
-                                "Servicio maca-connectd iniciado".to_string()
-                            } else {
-                                "No se pudo iniciar el servicio".to_string()
-                            },
-                            is_err: !ok,
-                        });
-                        let _ = tx.send(UiMsg::NeedRefresh);
-                        ctx2.request_repaint();
-                    });
-                }
-            });
-            return;
-        }
-
-        let Some(st) = self.status.clone() else {
-            ui.label(RichText::new("Conectando con maca-connectd...").color(t.muted));
-            return;
-        };
-
-        ui.columns(3, |cols| {
-            cols[0].vertical(|ui| {
-                t.card_frame().show(ui, |ui| {
-                    ui.label(RichText::new("EQUIPO EN RED").size(10.5).strong().color(t.muted));
-                    ui.label(RichText::new(&st.host_name).size(18.0).strong());
-                    ui.label(RichText::new(format!("{}:{}", st.lan_ip, st.port)).size(12.0).color(t.cyan));
-                });
-            });
-            cols[1].vertical(|ui| {
-                t.card_frame().show(ui, |ui| {
-                    ui.label(RichText::new("TELÉFONOS").size(10.5).strong().color(t.muted));
-                    ui.label(RichText::new(format!("{}", st.paired_count)).size(18.0).strong().color(t.ok));
-                    ui.label(RichText::new("Emparejados por token").size(12.0).color(t.muted));
-                });
-            });
-            cols[2].vertical(|ui| {
-                t.card_frame().show(ui, |ui| {
-                    ui.label(RichText::new("ARCHIVOS").size(10.5).strong().color(t.muted));
-                    ui.label(
-                        RichText::new(format!("{} env · {} rec", self.shared_files.len(), self.incoming_files.len()))
-                            .size(16.0)
-                            .strong(),
-                    );
-                    ui.label(RichText::new("Descargas/MacaConnect").size(12.0).color(t.muted));
-                });
-            });
-        });
-
-        ui.add_space(6.0);
-        t.card_frame().show(ui, |ui| {
-            ui.label(RichText::new("ACCIONES RÁPIDAS").size(11.0).strong().color(t.muted));
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new("Mostrar código QR").strong().color(Color32::from_rgb(7, 10, 20)))
-                            .fill(t.cyan),
-                    )
-                    .clicked()
-                {
-                    self.tab = Tab::Pair;
-                    self.request_pair_ticket(ctx);
-                }
-                if ui.button("Enviar archivo al teléfono").clicked() {
-                    let tx = self.tx.clone();
-                    let ctx2 = ctx.clone();
-                    thread::spawn(move || {
-                        let chosen = pick_files_native();
-                        let mut ok_count = 0usize;
-                        for p in chosen {
-                            if share_file(&p).is_ok() {
-                                ok_count += 1;
-                            }
-                        }
-                        if ok_count > 0 {
-                            let _ = tx.send(UiMsg::Toast {
-                                text: format!("{} archivo(s) compartidos con tu teléfono", ok_count),
-                                is_err: false,
-                            });
-                            let _ = tx.send(UiMsg::NeedRefresh);
-                            ctx2.request_repaint();
-                        }
-                    });
-                }
-                if ui.button("Abrir carpeta recibidos").clicked() {
-                    open_folder(&st.incoming_dir);
-                }
-            });
-        });
-
-        ui.add_space(6.0);
-        t.card_frame().show(ui, |ui| {
-            ui.label(RichText::new("ACTIVIDAD EN VIVO").size(11.0).strong().color(t.muted));
-            for item in &self.activity {
-                ui.label(RichText::new(format!("•  {}", item)).size(13.0));
-            }
-        });
-    }
-
-    fn draw_pair(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let t = self.theme;
-        t.card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("EMPAREJAR TELÉFONO POR WI-FI").size(11.0).strong().color(t.muted));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Generar nuevo QR").clicked() {
-                        self.request_pair_ticket(ctx);
-                    }
-                });
-            });
-            ui.add_space(6.0);
-
-            if let Some(ticket) = self.ticket.clone() {
-                ui.horizontal(|ui| {
-                    if let Some((w, bits)) = &self.qr_matrix {
-                        let pad = 2usize;
-                        let total = *w + pad * 2;
-                        let box_size = 240.0;
-                        let (rect, _) = ui.allocate_exact_size(egui::vec2(box_size, box_size), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, Rounding::same(16.0), Color32::WHITE);
-                        let cell = box_size / total as f32;
-                        let dark = Color32::from_rgb(8, 12, 24);
-                        for y in 0..*w {
-                            for x in 0..*w {
-                                if bits[y * *w + x] {
-                                    let r = egui::Rect::from_min_size(
-                                        egui::pos2(rect.min.x + (x + pad) as f32 * cell, rect.min.y + (y + pad) as f32 * cell),
-                                        egui::vec2(cell + 0.35, cell + 0.35),
-                                    );
-                                    ui.painter().rect_filled(r, Rounding::ZERO, dark);
-                                }
-                            }
+                    "qr" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                            let _ = w.emit("maca-nav", "pair");
                         }
                     }
-
-                    ui.add_space(16.0);
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Escanea con tu teléfono").size(18.0).strong());
-                        ui.label(
-                            RichText::new("Asegúrate de estar en el mismo Wi-Fi. El enlace caduca en 5 minutos y es de un solo uso.")
-                                .color(t.muted),
-                        );
-                        ui.add_space(12.0);
-                        ui.label(RichText::new("PIN MANUAL").size(10.5).strong().color(t.muted));
-                        ui.label(
-                            RichText::new(&ticket.pin)
-                                .size(34.0)
-                                .strong()
-                                .monospace()
-                                .color(t.cyan),
-                        );
-                        ui.add_space(10.0);
-                        ui.label(RichText::new("ENLACE DIRECTO").size(10.5).strong().color(t.muted));
-                        ui.label(RichText::new(&ticket.url).size(12.0).monospace().color(t.text));
-                        ui.add_space(6.0);
-                        if ui.button("Copiar enlace").clicked() {
-                            ctx.copy_text(ticket.url.clone());
-                            self.push_toast("Enlace copiado al portapapeles", false);
+                    "dir" => {
+                        if let Ok(st) = daemon::fetch_status() {
+                            daemon::open_folder(&st.incoming_dir);
                         }
-                    });
-                });
-            } else {
-                ui.label(RichText::new("Generando código QR seguro...").color(t.muted));
-            }
-        });
-    }
-
-    fn draw_files(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let t = self.theme;
-        t.card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("ENVIAR ARCHIVOS AL TELÉFONO").size(11.0).strong().color(t.muted));
-                    ui.label(RichText::new("Arrastra archivos a esta ventana o selecciónalos desde tu PC.").color(t.muted));
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Elegir archivos").strong().color(Color32::from_rgb(7, 10, 20)))
-                                .fill(t.accent),
-                        )
-                        .clicked()
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
                     {
-                        let tx = self.tx.clone();
-                        let ctx2 = ctx.clone();
-                        thread::spawn(move || {
-                            let chosen = pick_files_native();
-                            let mut ok_count = 0usize;
-                            for p in chosen {
-                                if share_file(&p).is_ok() {
-                                    ok_count += 1;
-                                }
+                        let app = tray.app_handle();
+                        if let Some(w) = app.get_webview_window("main") {
+                            if w.is_visible().unwrap_or(false) {
+                                let _ = w.hide();
+                            } else {
+                                let _ = w.show();
+                                let _ = w.set_focus();
                             }
-                            if ok_count > 0 {
-                                let _ = tx.send(UiMsg::Toast {
-                                    text: format!("{} archivo(s) compartidos", ok_count),
-                                    is_err: false,
-                                });
-                                let _ = tx.send(UiMsg::NeedRefresh);
-                                ctx2.request_repaint();
-                            }
-                        });
-                    }
-                });
-            });
-
-            ui.add_space(6.0);
-            if self.shared_files.is_empty() {
-                ui.label(RichText::new("No hay archivos compartidos ahora.").size(12.5).color(t.muted));
-            } else {
-                for f in self.shared_files.clone() {
-                    egui::Frame::none()
-                        .fill(t.card_alt)
-                        .rounding(Rounding::same(12.0))
-                        .inner_margin(Margin::symmetric(12.0, 8.0))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(&f.name).strong());
-                                    ui.label(RichText::new(format_bytes(f.size_bytes)).size(11.0).color(t.muted));
-                                });
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(egui::Button::new(RichText::new("Quitar").color(t.danger)))
-                                        .clicked()
-                                    {
-                                        let name = f.name.clone();
-                                        let tx = self.tx.clone();
-                                        let ctx2 = ctx.clone();
-                                        thread::spawn(move || {
-                                            match unshare_file(&name) {
-                                                Ok(_) => {
-                                                    let _ = tx.send(UiMsg::Toast {
-                                                        text: format!("Quitado: {}", name),
-                                                        is_err: false,
-                                                    });
-                                                    let _ = tx.send(UiMsg::NeedRefresh);
-                                                }
-                                                Err(e) => {
-                                                    let _ = tx.send(UiMsg::Toast { text: e, is_err: true });
-                                                }
-                                            }
-                                            ctx2.request_repaint();
-                                        });
-                                    }
-                                });
-                            });
-                        });
-                }
-            }
-        });
-
-        ui.add_space(6.0);
-        t.card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("RECIBIDOS DESDE EL TELÉFONO").size(11.0).strong().color(t.muted));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(st) = &self.status {
-                        if ui.button("Abrir carpeta").clicked() {
-                            open_folder(&st.incoming_dir);
                         }
                     }
                 });
-            });
-            if self.incoming_files.is_empty() {
-                ui.label(RichText::new("Aún no has recibido archivos en Descargas/MacaConnect.").size(12.5).color(t.muted));
-            } else {
-                for f in &self.incoming_files {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&f.name).size(13.0));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(format_bytes(f.size_bytes)).size(11.5).color(t.muted));
-                        });
-                    });
-                }
-            }
-        });
-    }
 
-    fn draw_devices(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let t = self.theme;
-        t.card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("DISPOSITIVOS ENLAZADOS").size(11.0).strong().color(t.muted));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("+ Enlazar otro").clicked() {
-                        self.tab = Tab::Pair;
-                        self.request_pair_ticket(ctx);
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            let _ = tray.build(app);
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(ev) = event {
+                match ev {
+                    DragDropEvent::Enter { .. } => {
+                        let _ = window.emit("maca-drag-hover", true);
                     }
-                });
-            });
-            ui.add_space(6.0);
-            let devices = self
-                .status
-                .as_ref()
-                .map(|s| s.devices.clone())
-                .unwrap_or_default();
-            if devices.is_empty() {
-                ui.label(RichText::new("No hay teléfonos enlazados todavía.").color(t.muted));
-            } else {
-                for d in devices {
-                    egui::Frame::none()
-                        .fill(t.card_alt)
-                        .rounding(Rounding::same(14.0))
-                        .inner_margin(Margin::symmetric(14.0, 10.0))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(&d.name).size(14.5).strong());
-                                    ui.label(RichText::new(format!("ID: {}", d.id)).size(11.5).monospace().color(t.muted));
-                                });
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(egui::Button::new(RichText::new("Desvincular").color(t.danger)))
-                                        .clicked()
-                                    {
-                                        let id = d.id.clone();
-                                        let tx = self.tx.clone();
-                                        let ctx2 = ctx.clone();
-                                        thread::spawn(move || {
-                                            match revoke_device(&id) {
-                                                Ok(_) => {
-                                                    let _ = tx.send(UiMsg::Toast {
-                                                        text: "Dispositivo desvinculado".to_string(),
-                                                        is_err: false,
-                                                    });
-                                                    let _ = tx.send(UiMsg::NeedRefresh);
-                                                }
-                                                Err(e) => {
-                                                    let _ = tx.send(UiMsg::Toast { text: e, is_err: true });
-                                                }
-                                            }
-                                            ctx2.request_repaint();
-                                        });
-                                    }
-                                });
-                            });
+                    DragDropEvent::Leave => {
+                        let _ = window.emit("maca-drag-hover", false);
+                    }
+                    DragDropEvent::Drop { paths, .. } => {
+                        let _ = window.emit("maca-drag-hover", false);
+                        let win = window.clone();
+                        let list = paths.clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            let mut ok = 0usize;
+                            for p in list {
+                                if daemon::share_file(&p).is_ok() {
+                                    ok += 1;
+                                }
+                            }
+                            if ok > 0 {
+                                let _ = win.emit(
+                                    "maca-toast",
+                                    format!("{} archivo(s) listos en tu teléfono", ok),
+                                );
+                                let _ = win.emit("maca-refresh", ());
+                            }
                         });
+                    }
+                    _ => {}
                 }
             }
-        });
-    }
-}
-
-impl eframe::App for MacaConnectApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.drain_messages(ctx);
-
-        if self.last_poll.elapsed() > Duration::from_secs(12) {
-            self.last_poll = Instant::now();
-            self.request_refresh(ctx);
-        }
-
-        // Captura archivos arrastrados sobre la ventana
-        let dropped: Vec<PathBuf> = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .filter_map(|f| f.path.clone())
-                .collect()
-        });
-        if !dropped.is_empty() {
-            self.share_paths(dropped, ctx);
-        }
-
-        self.draw_header(ctx);
-        self.draw_sidebar(ctx);
-
-        let t = self.theme;
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(t.bg).inner_margin(Margin::same(18.0)))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
-                    Tab::Overview => self.draw_overview(ui, ctx),
-                    Tab::Pair => self.draw_pair(ui, ctx),
-                    Tab::Files => self.draw_files(ui, ctx),
-                    Tab::Devices => self.draw_devices(ui, ctx),
-                });
-            });
-
-        // Overlay visual al arrastrar archivos sobre la ventana
-        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
-            let rect = ctx.screen_rect();
-            let painter = ctx.layer_painter(egui::LayerId::new(
-                egui::Order::Foreground,
-                egui::Id::new("drop_overlay"),
-            ));
-            painter.rect_filled(rect, Rounding::ZERO, Color32::from_rgba_unmultiplied(6, 10, 22, 210));
-            painter.rect_stroke(
-                rect.shrink(18.0),
-                Rounding::same(22.0),
-                Stroke::new(2.5, t.cyan),
-            );
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "Suelta los archivos para enviarlos a tu teléfono",
-                egui::FontId::proportional(22.0),
-                t.cyan,
-            );
-        }
-
-        // Toast inferior
-        if let Some((text, is_err, until)) = &self.toast {
-            if Instant::now() < *until {
-                let rect = ctx.screen_rect();
-                let painter = ctx.layer_painter(egui::LayerId::new(
-                    egui::Order::Foreground,
-                    egui::Id::new("toast_layer"),
-                ));
-                let col = if *is_err { t.danger } else { t.cyan };
-                let box_rect = egui::Rect::from_center_size(
-                    egui::pos2(rect.center().x, rect.max.y - 34.0),
-                    egui::vec2(380.0, 38.0),
-                );
-                painter.rect_filled(box_rect, Rounding::same(99.0), Color32::from_rgb(16, 23, 44));
-                painter.rect_stroke(box_rect, Rounding::same(99.0), Stroke::new(1.2, col));
-                painter.text(
-                    box_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    text,
-                    egui::FontId::proportional(13.0),
-                    t.text,
-                );
-                ctx.request_repaint_after(Duration::from_millis(250));
-            } else {
-                self.toast = None;
-            }
-        }
-    }
-}
-
-fn main() -> eframe::Result<()> {
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([920.0, 600.0])
-            .with_min_inner_size([720.0, 480.0])
-            .with_title("Maca Connect")
-            .with_app_id("maca-connect")
-            .with_icon(Arc::new(build_app_icon())),
-        ..Default::default()
-    };
-    eframe::run_native(
-        "Maca Connect",
-        options,
-        Box::new(|cc| Ok(Box::new(MacaConnectApp::new(cc)))),
-    )
+        })
+        .invoke_handler(tauri::generate_handler![
+            cmd_snapshot,
+            cmd_create_pair,
+            cmd_revoke_device,
+            cmd_pick_and_share,
+            cmd_unshare_file,
+            cmd_clear_notifications,
+            cmd_set_clipboard,
+            cmd_media_action,
+            cmd_start_daemon,
+            cmd_open_folder,
+            cmd_open_file,
+            cmd_hide_to_tray,
+            cmd_media_seek,
+            cmd_copy_image_clipboard,
+            cmd_extract_otp,
+            cmd_win_minimize,
+            cmd_win_toggle_maximize,
+            cmd_win_start_drag,
+            cmd_quit_app,
+        ])
+        .run(tauri::generate_context!())
+        .expect("Error ejecutando Maca Connect");
 }

@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Maca Connect</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="window-frame">
+    <!-- BARRA SUPERIOR PERSONALIZADA (SIN BORDES) -->
+    <header class="titlebar" id="titlebar">
+      <div class="tb-left">
+        <div class="brand-mark">M</div>
+        <span class="tb-title">Maca Connect</span>
+        <span class="tb-ver" id="brand-ver">Conectando...</span>
+      </div>
+
+      <button class="cmd-trigger" onclick="openPalette()" title="Paleta de comandos">
+        <span class="cmd-trigger-l">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+          Buscar acción o archivo...
+        </span>
+        <span class="kbd">Ctrl K</span>
+      </button>
+
+      <div class="win-controls">
+        <button class="win-btn" title="Actualizar" onclick="refreshAll(true)">
+          <svg viewBox="0 0 24 24"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+        </button>
+        <button class="win-btn" title="Ocultar en bandeja" onclick="hideToTray()">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
+        </button>
+        <button class="win-btn" title="Minimizar" onclick="winMinimize()">
+          <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+        </button>
+        <button class="win-btn" title="Maximizar" onclick="winToggleMax()">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+        </button>
+        <button class="win-btn close" title="Salir" onclick="quitApp()">
+          <svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="app-shell">
+      <!-- SIDEBAR IZQUIERDO -->
+      <aside class="sidebar">
+        <div class="phone-card" id="phone-card">
+          <div class="phone-top">
+            <div class="phone-device">
+              <div class="phone-notch"></div>
+              <div class="phone-screen-time" id="phone-clock">--:--</div>
+              <div class="phone-screen-dot idle" id="phone-dot"></div>
+              <div class="phone-bar"></div>
+            </div>
+            <div class="phone-info">
+              <div class="phone-name" id="phone-name">Sin teléfono</div>
+              <div class="status-chip warn" id="phone-status">
+                <span class="dot"></span><span id="phone-status-txt">Esperando enlace</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bat-row">
+            <div class="bat-meta">
+              <span class="bat-meta-item">
+                <svg viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+                <span id="phone-wifi">Wi-Fi local</span>
+              </span>
+              <span class="bat-meta-item">
+                <svg viewBox="0 0 24 24"><rect x="1" y="6" width="18" height="12" rx="2"/><line x1="23" y1="13" x2="23" y2="11"/></svg>
+                <span id="phone-bat-txt">—</span>
+              </span>
+            </div>
+            <div class="bat-track"><div class="bat-fill" id="phone-bat-fill"></div></div>
+          </div>
+        </div>
+
+        <nav class="side-nav">
+          <button class="nav-item active" data-tab="home" onclick="selectTab('home')">
+            <span class="nav-item-l">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+              Inicio
+            </span>
+          </button>
+          <button class="nav-item" data-tab="files" onclick="selectTab('files')">
+            <span class="nav-item-l">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+              Fotos y Archivos
+            </span>
+            <span class="nav-badge" id="cnt-files">0</span>
+          </button>
+          <button class="nav-item" data-tab="notifs" onclick="selectTab('notifs')">
+            <span class="nav-item-l">
+              <svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              Notificaciones
+            </span>
+            <span class="nav-badge" id="cnt-notifs">0</span>
+          </button>
+          <button class="nav-item" data-tab="clipboard" onclick="selectTab('clipboard')">
+            <span class="nav-item-l">
+              <svg viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+              Portapapeles
+            </span>
+          </button>
+          <button class="nav-item" data-tab="pair" onclick="selectTab('pair')">
+            <span class="nav-item-l">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/></svg>
+              Emparejar QR
+            </span>
+          </button>
+          <button class="nav-item" data-tab="devices" onclick="selectTab('devices')">
+            <span class="nav-item-l">
+              <svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+              Dispositivos
+            </span>
+            <span class="nav-badge" id="cnt-devs">0</span>
+          </button>
+        </nav>
+
+        <div class="side-footer">
+          <div class="lan-foot">
+            <span class="selectable" id="lan-addr">127.0.0.1</span>
+            <span class="live-pill" id="ws-live-lbl"><span class="dot"></span>En vivo</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- CONTENIDO DERECHO -->
+      <main class="content">
+        <div class="offline-banner hidden" id="offline-banner">
+          <div>
+            <b style="font-size:13.5px;">Servicio de Maca Connect detenido</b>
+            <div class="card-sub" id="offline-msg">Inicia el servicio local para conectar con tu teléfono.</div>
+          </div>
+          <button class="btn primary" onclick="startDaemon()">Iniciar servicio</button>
+        </div>
+
+        <!-- TAB 1: INICIO (DASHBOARD BENTO VIVO) -->
+        <div class="pane" id="pane-home">
+          <div class="quick-strip">
+            <button class="qa-tile" onclick="pickAndShare()">
+              <div class="qa-icon"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></div>
+              <div><b>Enviar archivo</b><span>Mandar al teléfono</span></div>
+            </button>
+            <button class="qa-tile" onclick="openDownloads()">
+              <div class="qa-icon"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></div>
+              <div><b>Descargas</b><span>Abrir MacaConnect</span></div>
+            </button>
+            <button class="qa-tile" onclick="selectTab('pair')">
+              <div class="qa-icon"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM18 18h3v3h-3z"/></svg></div>
+              <div><b>Emparejar QR</b><span>Conectar otro móvil</span></div>
+            </button>
+            <button class="qa-tile" onclick="openPalette()">
+              <div class="qa-icon"><svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
+              <div><b>Comandos</b><span>Atajo Ctrl + K</span></div>
+            </button>
+          </div>
+
+          <div class="bento-grid">
+            <!-- ESTUDIO MUSICAL CON CARÁTULA Y 24 BANDAS -->
+            <div class="card music-card" id="music-card">
+              <div class="music-aura" id="music-aura"></div>
+              <div class="card-head">
+                <div class="card-title">
+                  <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                  Estudio Musical
+                </div>
+                <span class="card-sub" id="media-state-lbl">En pausa</span>
+              </div>
+
+              <div class="music-top">
+                <div class="music-cover-wrap">
+                  <div class="music-cover-halo"></div>
+                  <img class="music-cover" id="media-cover" alt="Carátula">
+                  <div class="music-fallback" id="media-fallback">
+                    <svg viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                  </div>
+                </div>
+                <div class="music-meta">
+                  <div class="music-title" id="media-title">Sin reproducción activa</div>
+                  <div class="music-artist" id="media-artist">Abre Spotify, YouTube o VLC en tu PC</div>
+                </div>
+                <div class="music-controls">
+                  <button class="m-btn" onclick="mediaAction('previous')" title="Anterior">
+                    <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+                  </button>
+                  <button class="m-btn play" id="media-play-btn" onclick="mediaAction('play-pause')" title="Reproducir / Pausar">
+                    <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                  </button>
+                  <button class="m-btn" onclick="mediaAction('next')" title="Siguiente">
+                    <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <canvas id="desktop-spectrum" width="460" height="58"></canvas>
+
+              <div class="scrub-bar">
+                <span id="seek-cur">0:00</span>
+                <input type="range" id="seek-range" min="0" max="100" step="0.5" value="0" oninput="onSeekDrag(this.value)" onchange="onSeekCommit(this.value)">
+                <span id="seek-len">0:00</span>
+              </div>
+            </div>
+
+            <!-- PORTAPAPELES ACTIVO EN INICIO -->
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">
+                  <svg viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+                  Portapapeles vivo
+                </div>
+                <button class="btn sm" onclick="selectTab('clipboard')">Historial</button>
+              </div>
+              <div id="home-clip-preview"></div>
+              <div id="home-notif-mini"></div>
+            </div>
+
+            <!-- ÚLTIMAS FOTOS RECIBIDAS -->
+            <div class="card bento-span-2">
+              <div class="card-head">
+                <div class="card-title">
+                  <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                  Fotos recientes del teléfono
+                </div>
+                <div style="display:flex;gap:8px;">
+                  <button class="btn sm" onclick="pickAndShare()">Enviar fotos</button>
+                  <button class="btn sm" onclick="selectTab('files')">Ver galería</button>
+                </div>
+              </div>
+              <div id="home-photos-grid"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: FOTOS Y ARCHIVOS -->
+        <div class="pane hidden" id="pane-files">
+          <div class="card">
+            <div class="dropzone" onclick="pickAndShare()">
+              <div>
+                <b style="font-size:13.5px;display:block;">Arrastra archivos sobre la ventana o haz clic aquí</b>
+                <span class="card-sub">Aparecerán al instante listos para descargar en tu teléfono</span>
+              </div>
+              <button class="btn primary" type="button">Elegir archivos</button>
+            </div>
+            <div id="shared-wrap" class="hidden">
+              <div class="card-head" style="margin-bottom:8px;">
+                <div class="card-title">Compartidos hacia tu teléfono</div>
+              </div>
+              <div class="file-list" id="shared-list"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Galería de fotos recibidas</div>
+                <div class="card-sub">Haz clic para ampliar o usa el icono superior para copiar la imagen al portapapeles</div>
+              </div>
+              <button class="btn sm" onclick="openDownloads()">Abrir carpeta</button>
+            </div>
+            <div class="photo-grid" id="photo-grid"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><div class="card-title">Otros archivos recibidos</div></div>
+            <div class="file-list" id="incoming-other-list"></div>
+          </div>
+        </div>
+
+        <!-- TAB 3: NOTIFICACIONES -->
+        <div class="pane hidden" id="pane-notifs">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Notificaciones del teléfono</div>
+                <div class="card-sub">Detecta códigos de verificación automáticamente para copiarlos en 1 clic</div>
+              </div>
+              <button class="btn sm" onclick="clearNotifications()">Limpiar todo</button>
+            </div>
+            <div class="notif-list" id="notif-list"></div>
+          </div>
+        </div>
+
+        <!-- TAB 4: PORTAPAPELES -->
+        <div class="pane hidden" id="pane-clipboard">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Sincronizar texto</div>
+                <div class="card-sub">Se copia en tu PC y se envía automáticamente a tu teléfono</div>
+              </div>
+            </div>
+            <textarea id="clip-input" placeholder="Pega un enlace, código o nota para sincronizar..."></textarea>
+            <div style="display:flex;justify-content:flex-end;">
+              <button class="btn primary" onclick="sendClipboard()">Sincronizar ahora</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div class="card-title">Historial reciente</div></div>
+            <div class="file-list" id="clip-list"></div>
+          </div>
+        </div>
+
+        <!-- TAB 5: EMPAREJAR QR -->
+        <div class="pane hidden" id="pane-pair">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Conectar un teléfono por Wi-Fi</div>
+                <div class="card-sub">Escanea el código QR o escribe el PIN de 6 dígitos</div>
+              </div>
+              <button class="btn sm" onclick="loadPairTicket()">Generar nuevo código</button>
+            </div>
+            <div class="pair-grid">
+              <div class="qr-frame" id="qr-frame">
+                <span style="color:#334155;font-size:12px;">Generando QR...</span>
+              </div>
+              <div>
+                <div class="card-sub" style="text-transform:uppercase;letter-spacing:1px;font-weight:700;">PIN manual</div>
+                <div class="pin-big selectable" id="pair-pin">------</div>
+                <div class="card-sub" style="margin-bottom:6px;">Enlace directo en tu red Wi-Fi (caduca en 5 minutos):</div>
+                <div class="url-pill selectable" id="pair-url">Cargando...</div>
+                <div style="margin-top:12px;display:flex;gap:8px;">
+                  <button class="btn primary" onclick="copyPairUrl()">Copiar enlace</button>
+                  <button class="btn" onclick="copyPairPin()">Copiar PIN</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 6: DISPOSITIVOS -->
+        <div class="pane hidden" id="pane-devices">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <div class="card-title">Dispositivos enlazados</div>
+                <div class="card-sub">Teléfonos autorizados para conectarse a este equipo</div>
+              </div>
+              <button class="btn primary sm" onclick="selectTab('pair')">Enlazar otro</button>
+            </div>
+            <div class="file-list" id="devices-list"></div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- PALETA DE COMANDOS CTRL+K -->
+  <div class="palette-backdrop hidden" id="palette" onclick="closePalette()">
+    <div class="palette-box" onclick="event.stopPropagation()">
+      <div class="palette-input-row">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+        <input type="text" id="palette-input" placeholder="Escribe un comando (enviar, qr, descargas, música...)" oninput="renderPaletteList()">
+        <span class="kbd">Esc</span>
+      </div>
+      <div class="palette-list" id="palette-list"></div>
+    </div>
+  </div>
+
+  <!-- OVERLAY DRAG & DROP -->
+  <div class="drop-overlay hidden" id="drop-overlay">
+    <div class="drop-box">
+      <b>Suelta aquí para enviar a tu teléfono</b>
+      <span>Los archivos aparecerán al instante listos para descargar</span>
+    </div>
+  </div>
+
+  <!-- LIGHTBOX DE FOTO CON COPIAR IMAGEN -->
+  <div class="lightbox hidden" id="lightbox" onclick="closeLightbox()">
+    <img id="lb-img" alt="Vista previa" onclick="event.stopPropagation()">
+    <div class="lightbox-bar" onclick="event.stopPropagation()">
+      <span id="lb-name" style="font-size:13px;font-weight:600;"></span>
+      <button class="btn primary sm" onclick="copyLightboxImage()">Copiar imagen</button>
+      <button class="btn sm" onclick="openLightboxExternal()">Abrir en visor</button>
+      <button class="btn sm" onclick="closeLightbox()">Cerrar</button>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>

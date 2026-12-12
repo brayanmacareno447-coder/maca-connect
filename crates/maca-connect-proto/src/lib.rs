@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const DEFAULT_PORT: u16 = 47291;
+pub const DEFAULT_UDP_PORT: u16 = 47292;
 pub const MDNS_SERVICE_TYPE: &str = "_maca-connect._tcp.local.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,6 +203,69 @@ pub struct ShareFileRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PhoneTelemetry {
+    pub device_id: String,
+    pub device_name: String,
+    pub battery_percent: Option<u8>,
+    #[serde(default)]
+    pub charging: bool,
+    #[serde(default)]
+    pub wifi_ssid: String,
+    #[serde(default)]
+    pub signal_level: Option<u8>,
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PhoneTelemetryUpdate {
+    pub battery_percent: Option<u8>,
+    #[serde(default)]
+    pub charging: bool,
+    #[serde(default)]
+    pub wifi_ssid: String,
+    #[serde(default)]
+    pub signal_level: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PhoneNotification {
+    pub id: String,
+    pub device_name: String,
+    pub app_name: String,
+    pub title: String,
+    pub body: String,
+    pub timestamp: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PhoneNotificationPush {
+    pub app_name: String,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalFileDetail {
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub is_image: bool,
+    pub direction: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocalFilesResponse {
+    pub shared: Vec<LocalFileDetail>,
+    pub incoming: Vec<LocalFileDetail>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UdpInfoResponse {
+    pub udp_port: u16,
+    pub tag_hex: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WsEvent {
     Paired {
@@ -233,6 +297,12 @@ pub enum WsEvent {
         position_secs: f64,
         #[serde(default)]
         length_secs: f64,
+    },
+    TelemetryUpdated {
+        telemetry: PhoneTelemetry,
+    },
+    PhoneNotification {
+        notification: PhoneNotification,
     },
 }
 

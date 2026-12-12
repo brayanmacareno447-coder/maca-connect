@@ -1,3 +1,8 @@
+mod phone;
+use maca_connect_proto::{
+    LocalFilesResponse, PhoneNotification, PhoneNotificationPush, PhoneTelemetry,
+    PhoneTelemetryUpdate, UdpInfoResponse, DEFAULT_UDP_PORT,
+};
 mod audio;
 mod input;
 mod screen;
@@ -75,6 +80,8 @@ struct AppState {
     data: RwLock<PersistedState>,
     pending_pair: RwLock<Option<PendingPair>>,
     clip_history: RwLock<Vec<ClipboardEntry>>,
+    telemetry: RwLock<HashMap<String, PhoneTelemetry>>,
+    phone_notifications: RwLock<Vec<PhoneNotification>>,
     events_tx: broadcast::Sender<String>,
     input: InputEngine,
     sys: SystemMonitor,
@@ -267,6 +274,16 @@ fn extract_token(headers: &HeaderMap, q_token: Option<&str>) -> Option<String> {
         }
     }
     q_token.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+async fn authorized_device(
+    state: &AppState,
+    headers: &HeaderMap,
+    q_token: Option<&str>,
+) -> Option<PairedDevice> {
+    let tok = extract_token(headers, q_token)?;
+    let guard = state.data.read().await;
+    guard.devices.iter().find(|d| d.token == tok).cloned()
 }
 
 async fn is_authorized(state: &AppState, headers: &HeaderMap, q_token: Option<&str>) -> bool {
@@ -519,6 +536,307 @@ async fn local_unshare_file(
     drop(data);
     broadcast_event(&state, &WsEvent::FilesUpdated);
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn local_files(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<LocalFilesResponse>, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let shared_map = {
+        let data = state.data.read().await;
+        data.shared_files.clone()
+    };
+    let incoming_dir = state.incoming_dir.clone();
+    let res = tokio::task::spawn_blocking(move || phone::collect_local_files(&shared_map, &incoming_dir))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(res))
+}
+
+async fn local_incoming_raw(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !addr.ip().is_loopback() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let clean = sanitize_filename(&name).ok_or(StatusCode::BAD_REQUEST)?;
+    let target = state.incoming_dir.join(&clean);
+    let bytes = tokio::fs::read(&target).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(phone::mime_for_filename(&clean)));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=30"));
+    Ok((h, bytes))
+}
+
+async fn local_telemetry(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<PhoneTelemetry>>, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let guard = state.telemetry.read().await;
+    let mut list: Vec<PhoneTelemetry> = guard.values().cloned().collect();
+    list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(Json(list))
+}
+
+async fn local_notifications(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<PhoneNotification>>, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let guard = state.phone_notifications.read().await;
+    Ok(Json(guard.clone()))
+}
+
+async fn local_clear_notifications(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let mut guard = state.phone_notifications.write().await;
+    guard.clear();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn local_clip_history(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<Vec<ClipboardEntry>>, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let hist = state.clip_history.read().await;
+    Ok(Json(hist.clone()))
+}
+
+async fn local_set_clipboard(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+    Json(payload): Json<ClipboardPayload>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let text = payload.text.clone();
+    tokio::task::spawn_blocking(move || {
+        if let Ok(mut child) = desktop_env_cmd("xclip")
+            .args(["-i", "-selection", "clipboard"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+        }
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    push_clip_history(&state, &payload.text, "pc").await;
+    broadcast_event(
+        &state,
+        &WsEvent::ClipboardUpdated {
+            preview: payload.text.chars().take(60).collect(),
+            text: payload.text.chars().take(4000).collect(),
+            source: "pc".to_string(),
+        },
+    );
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn local_theme(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+) -> Result<Json<ThemeAccent>, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let theme = tokio::task::spawn_blocking(read_maca_theme_accent)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(theme))
+}
+
+async fn local_media(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+) -> Result<Json<MediaStatus>, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let m = tokio::task::spawn_blocking(read_media_status)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(m))
+}
+
+async fn local_media_art(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !addr.ip().is_loopback() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let path = tokio::task::spawn_blocking(current_local_art_path)
+        .await
+        .ok()
+        .flatten()
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let bytes = tokio::fs::read(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
+    let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("art.jpg");
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(phone::mime_for_filename(fname)));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Ok((h, bytes))
+}
+
+async fn local_media_seek(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<MediaSeekRequest>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let pos = req.position_secs;
+    let ok = tokio::task::spawn_blocking(move || seek_media_position(pos))
+        .await
+        .unwrap_or(false);
+    if !ok {
+        return Err((StatusCode::BAD_REQUEST, "Posición inválida".to_string()));
+    }
+    let st = state.clone();
+    let _ = tokio::task::spawn_blocking(move || broadcast_media(&st)).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn local_audio_spectrum_ws(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    ws: WebSocketUpgrade,
+) -> Result<impl IntoResponse, StatusCode> {
+    if !addr.ip().is_loopback() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(ws.on_upgrade(handle_audio_spectrum_ws))
+}
+
+async fn local_media_action(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<MediaActionRequest>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let act = req.action;
+    let ok = tokio::task::spawn_blocking(move || exec_media_action(&act))
+        .await
+        .unwrap_or(false);
+    if !ok {
+        return Err((StatusCode::BAD_REQUEST, "Acción inválida".to_string()));
+    }
+    let st = state.clone();
+    let _ = tokio::task::spawn_blocking(move || broadcast_media(&st)).await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn api_phone_telemetry(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<PhoneTelemetryUpdate>,
+) -> Result<StatusCode, StatusCode> {
+    let Some(dev) = authorized_device(&state, &headers, None).await else {
+        return Err(StatusCode::UNAUTHORIZED);
+    };
+    let telemetry = PhoneTelemetry {
+        device_id: dev.id.clone(),
+        device_name: dev.name,
+        battery_percent: req.battery_percent.map(|b| b.min(100)),
+        charging: req.charging,
+        wifi_ssid: req.wifi_ssid.chars().take(64).collect(),
+        signal_level: req.signal_level.map(|s| s.min(100)),
+        updated_at: now_unix(),
+    };
+    {
+        let mut map = state.telemetry.write().await;
+        map.insert(dev.id, telemetry.clone());
+    }
+    broadcast_event(&state, &WsEvent::TelemetryUpdated { telemetry });
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn api_phone_notifications(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<PhoneNotificationPush>,
+) -> Result<StatusCode, StatusCode> {
+    let Some(dev) = authorized_device(&state, &headers, None).await else {
+        return Err(StatusCode::UNAUTHORIZED);
+    };
+    let app_name: String = if req.app_name.trim().is_empty() {
+        "Teléfono".to_string()
+    } else {
+        req.app_name.trim().chars().take(48).collect()
+    };
+    let title: String = req.title.trim().chars().take(120).collect();
+    let body: String = req.body.trim().chars().take(400).collect();
+    if title.is_empty() && body.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let notif = PhoneNotification {
+        id: random_hex(6),
+        device_name: dev.name,
+        app_name: app_name.clone(),
+        title: title.clone(),
+        body: body.clone(),
+        timestamp: now_unix(),
+    };
+    {
+        let mut list = state.phone_notifications.write().await;
+        list.insert(0, notif.clone());
+        list.truncate(40);
+    }
+    let summary = if title.is_empty() {
+        app_name.clone()
+    } else {
+        format!("{} · {}", app_name, title)
+    };
+    send_desktop_notify(&summary, &body, false);
+    broadcast_event(&state, &WsEvent::PhoneNotification { notification: notif });
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn api_udp_info(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<UdpInfoResponse>, StatusCode> {
+    let Some(dev) = authorized_device(&state, &headers, None).await else {
+        return Err(StatusCode::UNAUTHORIZED);
+    };
+    let udp_port: u16 = env::var("MACA_CONNECT_UDP_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DEFAULT_UDP_PORT);
+    let tag = phone::token_tag_8(&dev.token);
+    Ok(Json(UdpInfoResponse {
+        udp_port,
+        tag_hex: hex_encode(&tag),
+    }))
+}
+
+async fn udp_input_loop(state: Arc<AppState>) {
+    let udp_port: u16 = env::var("MACA_CONNECT_UDP_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DEFAULT_UDP_PORT);
+    let Ok(sock) = tokio::net::UdpSocket::bind(("0.0.0.0", udp_port)).await else {
+        eprintln!("Aviso: no se pudo abrir puerto UDP {}", udp_port);
+        return;
+    };
+    let mut buf = [0u8; 64];
+    while let Ok((len, _)) = sock.recv_from(&mut buf).await {
+        let Some((tag, payload)) = phone::split_udp_packet(&buf[..len]) else {
+            continue;
+        };
+        let authorized = {
+            let guard = state.data.read().await;
+            guard.devices.iter().any(|d| phone::token_tag_8(&d.token) == tag)
+        };
+        if authorized {
+            handle_binary_input(&state, payload);
+        }
+    }
 }
 
 async fn local_ws(
@@ -1350,11 +1668,14 @@ async fn main() {
         data: RwLock::new(persisted),
         pending_pair: RwLock::new(None),
         clip_history: RwLock::new(Vec::new()),
+        telemetry: RwLock::new(HashMap::new()),
+        phone_notifications: RwLock::new(Vec::new()),
         events_tx,
         input,
         sys,
     });
 
+    tokio::spawn(udp_input_loop(state.clone()));
     let app = Router::new()
         .route("/", get(index_html))
         .route("/manifest.webmanifest", get(pwa_manifest))
@@ -1367,6 +1688,20 @@ async fn main() {
         .route("/local/share", post(local_share_file))
         .route("/local/share/{name}", delete(local_unshare_file))
         .route("/local/ws", get(local_ws))
+        .route("/local/files", get(local_files))
+        .route("/local/incoming/raw/{name}", get(local_incoming_raw))
+        .route("/local/telemetry", get(local_telemetry))
+        .route("/local/notifications", get(local_notifications).delete(local_clear_notifications))
+        .route("/local/clipboard/history", get(local_clip_history))
+        .route("/local/clipboard", post(local_set_clipboard))
+        .route("/local/theme", get(local_theme))
+        .route("/local/media", get(local_media).post(local_media_action))
+        .route("/local/media/art", get(local_media_art))
+        .route("/local/media/seek", post(local_media_seek))
+        .route("/local/audio/spectrum/ws", get(local_audio_spectrum_ws))
+        .route("/api/phone/telemetry", post(api_phone_telemetry))
+        .route("/api/phone/notifications", post(api_phone_notifications))
+        .route("/api/udp/info", get(api_udp_info))
         .route("/api/ws", get(api_ws))
         .route("/api/screen/ws", get(api_screen_ws))
         .route("/api/audio/sinks", get(api_list_audio_sinks).post(api_set_audio_sink))
