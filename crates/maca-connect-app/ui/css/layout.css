@@ -1,0 +1,325 @@
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+.app-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-window);
+  overflow: hidden;
+  position: relative;
+}
+
+/* Cabecera nativa Maca OS: sin semáforo Mac y con zona libre para maca-win-controls.py */
+.topbar {
+  height: 54px;
+  flex: 0 0 54px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px 0 18px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.topbar-drag {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+  cursor: grab;
+  flex: 1;
+}
+
+.topbar-drag:active { cursor: grabbing; }
+
+.brand-mark {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--ceramic-bg);
+  color: var(--ceramic-ink);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: inset 0 -2px 0 rgba(22, 24, 29, 0.14);
+}
+
+.brand-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.host-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.status-dot.online { background: var(--jade); }
+.status-dot.warn { background: var(--amber); }
+.status-dot.offline { background: var(--vermilion); }
+
+/* Píldora de navegación con indicador elástico GPU */
+.topnav {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+}
+
+.tab-spring {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  height: calc(100% - 6px);
+  border-radius: 9px;
+  background: var(--bg-card-hover);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  transition: transform 240ms var(--ease-tactile), width 240ms var(--ease-tactile);
+  will-change: transform, width;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.nav-tab {
+  position: relative;
+  z-index: 1;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  background: transparent;
+  border: none;
+  border-radius: 9px;
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 160ms ease;
+  white-space: nowrap;
+}
+
+.nav-tab .ico { width: 14px; height: 14px; opacity: 0.72; transition: opacity 160ms, color 160ms; }
+.nav-tab:hover { color: var(--ink-primary); }
+.nav-tab.active { color: var(--ink-primary); font-weight: 600; }
+.nav-tab.active .ico { opacity: 1; color: var(--vermilion); }
+
+.nav-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--vermilion);
+  color: var(--vermilion-ink);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.topbar-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Espacio reservado para la píldora flotante de maca-win-controls.py */
+.os-safe-zone {
+  width: 122px;
+  flex: 0 0 122px;
+  height: 100%;
+  cursor: grab;
+}
+.os-safe-zone:active { cursor: grabbing; }
+
+/* Escenario con transiciones suaves de vista */
+.stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.view {
+  width: 100%;
+  height: 100%;
+  padding: 15px 18px 13px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  animation: viewIn 190ms var(--ease-tactile);
+}
+
+@keyframes viewIn {
+  from { opacity: 0; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.view.hidden { display: none !important; }
+
+/* Rejilla asimétrica del Deck */
+.deck-grid {
+  height: 100%;
+  min-height: 540px;
+  display: grid;
+  grid-template-columns: 356px minmax(0, 1fr);
+  gap: 15px;
+}
+
+.deck-right {
+  display: grid;
+  grid-template-rows: minmax(176px, 1.02fr) minmax(194px, 1.18fr) 114px;
+  gap: 13px;
+  min-width: 0;
+}
+
+.deck-middle {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 13px;
+  min-height: 0;
+}
+
+.deck-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(136px, 0.72fr) minmax(156px, 0.84fr);
+  gap: 12px;
+  min-height: 0;
+}
+
+/* Rejillas de vistas secundarias */
+.two-col-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 15px;
+  height: 100%;
+  min-height: 0;
+}
+
+.split-equal {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+  height: 100%;
+  min-height: 0;
+}
+
+.panel-scroll {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.scroll-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+/* Barra inferior discreta y fluida */
+.statusbar {
+  height: 28px;
+  flex: 0 0 28px;
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--hairline);
+  background: var(--bg-chrome);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Modo Compacto (404 x 650) respetando siempre los 122px de maca-win-controls.py */
+body.compact .topnav,
+body.compact .host-pill,
+body.compact .deck-right,
+body.compact .hide-compact,
+body.compact .statusbar-hint {
+  display: none !important;
+}
+
+body.compact .view { padding: 11px; }
+body.compact .deck-grid { grid-template-columns: 1fr; min-height: 0; }
+body.compact .compact-dock { display: flex !important; }
+body.compact .album-stage { width: 132px; height: 132px; }
+
+@media (max-width: 900px) {
+  .deck-grid,
+  .deck-middle,
+  .deck-bottom,
+  .two-col-view,
+  .split-equal {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+  .deck-right { grid-template-rows: auto auto auto; }
+  .host-pill { display: none; }
+}

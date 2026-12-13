@@ -1,0 +1,70 @@
+:root {
+  /* Superficies base (grafito anodizado mate) */
+  --bg-canvas: #15171C;
+  --bg-chrome: #121419;
+  --bg-card: #1D2028;
+  --bg-card-hover: #242833;
+  --bg-recessed: #12141A;
+
+  /* Cerámica alabastro (módulo musical protagonista) */
+  --ceramic-bg: #F1EDE6;
+  --ceramic-subtle: #E6E0D6;
+  --ceramic-border: #D6CFC3;
+  --ceramic-ink: #16181D;
+  --ceramic-ink-muted: #5F5C56;
+  --ceramic-track: #D4CEC3;
+
+  /* Color-blocking funcional (máximo 3 acentos con propósito) */
+  --cobalt: #234DE0;
+  --cobalt-hover: #2C57EC;
+  --cobalt-deep: #1836A3;
+  --cobalt-ink: #F7F9FF;
+
+  --jade: #2FA87C;
+  --jade-soft: rgba(47, 168, 124, 0.16);
+  --jade-border: rgba(47, 168, 124, 0.34);
+
+  --vermilion: #DC4E2A;
+  --vermilion-hover: #E75B37;
+  --vermilion-soft: rgba(220, 78, 42, 0.16);
+  --vermilion-ink: #FFF8F5;
+
+  --amber: #E5A032;
+  --amber-soft: rgba(229, 160, 50, 0.16);
+
+  /* Tintas y divisores en oscuro */
+  --ink-primary: #F3F4F6;
+  --ink-secondary: #A1A7B3;
+  --ink-muted: #6E7582;
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-strong: rgba(255, 255, 255, 0.14);
+  --top-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+
+  /* Radios concéntricos estrictos (R_ext = R_int + gap) */
+  --radius-window: 22px;
+  --radius-card: 20px;
+  --radius-inner: 12px;
+  --radius-control: 10px;
+  --radius-pill: 999px;
+
+  /* Espaciado */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+
+  /* Sombras físicas cortas (cero neón) */
+  --shadow-window: 0 22px 48px rgba(0, 0, 0, 0.45);
+  --shadow-card: 0 4px 12px rgba(0, 0, 0, 0.22);
+  --shadow-tactile: 0 2px 6px rgba(0, 0, 0, 0.28);
+
+  /* Tipografía */
+  --font-sans: "Inter", "Plus Jakarta Sans", "Cantarell", "Noto Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", "Roboto Mono", ui-monospace, monospace;
+
+  /* Curvas táctiles */
+  --ease-tactile: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur-med: 220ms;
+}

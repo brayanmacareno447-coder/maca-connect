@@ -27,6 +27,9 @@ let lastSpectrumBands = new Uint8Array(24);
 let volumeState = { percent: 50, muted: false, available: false };
 let mediaState = { status: "", title: "", artist: "", position_secs: 0, length_secs: 0 };
 let dialDragging = false;
+let windowFocused = true;
+let lastSpecDrawTs = 0;
+let specRafPending = false;
 let volThrottleTimer = null;
 let pendingVol = null;
 let installState = { running: false, stage: "", message: "" };
@@ -373,28 +376,37 @@ function drawRadialSpectrum(bands) {
     const r1 = r0 + 8 + norm * 16;
     const isFilled = frac <= activeRatio + 0.015;
 
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(angle) * r0, cy + Math.sin(angle) * r0);
-    ctx.lineTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
-    ctx.lineWidth = (norm > 0.1 || isFilled) ? 3.4 : 2.6;
+    const x0 = cx + Math.cos(angle) * r0;
+    const y0 = cy + Math.sin(angle) * r0;
+    const x1 = cx + Math.cos(angle) * r1;
+    const y1 = cy + Math.sin(angle) * r1;
     ctx.lineCap = "round";
-    if (norm > 0.08) {
+
+    if (norm > 0.08 || isFilled) {
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineWidth = 6.2;
       ctx.strokeStyle = accent;
-      ctx.shadowColor = accent;
-      ctx.shadowBlur = 8;
-      ctx.globalAlpha = 0.55 + norm * 0.45;
-    } else if (isFilled) {
+      ctx.globalAlpha = norm > 0.08 ? 0.18 : 0.14;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineWidth = 3.2;
       ctx.strokeStyle = accent;
-      ctx.shadowColor = accent;
-      ctx.shadowBlur = 6;
-      ctx.globalAlpha = 0.88;
+      ctx.globalAlpha = norm > 0.08 ? (0.55 + norm * 0.45) : 0.88;
+      ctx.stroke();
     } else {
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.lineWidth = 2.5;
       ctx.strokeStyle = "rgba(255, 255, 255, 0.20)";
-      ctx.shadowBlur = 0;
       ctx.globalAlpha = 1;
+      ctx.stroke();
     }
-    ctx.stroke();
-    ctx.shadowBlur = 0;
   }
   ctx.globalAlpha = 1;
 }
@@ -456,7 +468,8 @@ function connectLocalWs(port) {
 }
 
 function syncSpectrumLifecycle() {
-  const want = !!(snap && snap.daemon_online && !document.hidden);
+  const isPlaying = (mediaState.status || "").toLowerCase() === "playing";
+  const want = !!(snap && snap.daemon_online && !document.hidden && windowFocused && isPlaying);
   if (want) startSpectrumStream();
   else stopSpectrumStream();
 }
@@ -470,10 +483,14 @@ function startSpectrumStream() {
     specWs.onmessage = (ev) => {
       if (typeof ev.data === "string") return;
       lastSpectrumBands = new Uint8Array(ev.data);
-      const bass = ((lastSpectrumBands[0] || 0) + (lastSpectrumBands[1] || 0) + (lastSpectrumBands[2] || 0) + (lastSpectrumBands[3] || 0)) / (4 * 255);
-      const dm = document.getElementById("dial-module");
-      if (dm) dm.style.setProperty("--bass", bass.toFixed(3));
-      drawRadialSpectrum(lastSpectrumBands);
+      if (specRafPending) return;
+      specRafPending = true;
+      requestAnimationFrame((now) => {
+        specRafPending = false;
+        if (now - lastSpecDrawTs < 48) return;
+        lastSpecDrawTs = now;
+        drawRadialSpectrum(lastSpectrumBands);
+      });
     };
     specWs.onclose = () => {
       specWs = null;
@@ -482,7 +499,7 @@ function startSpectrumStream() {
       if (dm) dm.style.setProperty("--bass", "0");
       drawRadialSpectrum(lastSpectrumBands);
       clearTimeout(specRetryTimer);
-      if (snap && snap.daemon_online && !document.hidden) {
+      if (snap && snap.daemon_online && !document.hidden && windowFocused && (mediaState.status || '').toLowerCase() === 'playing') {
         specRetryTimer = setTimeout(startSpectrumStream, 3000);
       }
     };
@@ -616,6 +633,7 @@ function applyMediaToUi(m) {
     }
   }
   if (!dialDragging) renderDialVisual();
+  syncSpectrumLifecycle();
 }
 
 /* --- INSTALADOR EN 1 CLIC SIN TERMINAL (ISLA ÓPTICA) --- */
@@ -1153,6 +1171,11 @@ document.addEventListener("visibilitychange", () => syncSpectrumLifecycle());
   });
   await listen("maca-toast", (e) => showToast(String(e.payload)));
   await listen("maca-refresh", () => refreshAll(false));
+  await listen("maca-window-active", (e) => {
+    windowFocused = !!e.payload;
+    syncSpectrumLifecycle();
+    if (windowFocused) refreshAll(false);
+  });
 
   await listen("maca-install-progress", (e) => {
     const p = e.payload || {};
@@ -1193,9 +1216,9 @@ document.addEventListener("visibilitychange", () => syncSpectrumLifecycle());
   requestAnimationFrame(updateTabSpring);
   setTimeout(updateTabSpring, 180);
 
-  setInterval(() => { if (!document.hidden) refreshAll(false); }, 8000);
+  setInterval(() => { if (!document.hidden && windowFocused) refreshAll(false); }, 12000);
   setInterval(() => {
-    if (document.hidden || dialDragging) return;
+    if (document.hidden || !windowFocused || dialDragging) return;
     if ((mediaState.status || "").toLowerCase() === "playing" && mediaState.length_secs > 0) {
       mediaState.position_secs = Math.min(mediaState.length_secs, (mediaState.position_secs || 0) + 1);
       if (dialMode === "seek") renderDialVisual();

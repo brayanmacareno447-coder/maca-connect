@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MacaOpticalDeck" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#F1EDE6</item>
+        <item name="android:navigationBarColor">#F8F5EF</item>
+        <item name="android:windowBackground">#F1EDE6</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

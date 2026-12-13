@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/status_widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_graphite_bg"
+    android:orientation="vertical"
+    android:padding="13dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:layout_width="7dp"
+            android:layout_height="7dp"
+            android:contentDescription="Enlace"
+            android:src="@drawable/widget_jade_dot" />
+
+        <TextView
+            android:id="@+id/status_host"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="MACA OS"
+            android:textColor="#9EA5B2"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/btn_status_refresh"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:background="@android:color/transparent"
+            android:contentDescription="Actualizar"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_cw_refresh" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/status_cpu"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="18%"
+        android:textColor="#F4F5F7"
+        android:textSize="28sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="TELEMETRÍA CPU"
+        android:textColor="#7CE0B9"
+        android:textSize="8.5sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/status_ram"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="RAM 6.4 / 16 GB"
+        android:textColor="#D7DCE5"
+        android:textSize="10.5sp" />
+
+    <TextView
+        android:id="@+id/status_hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="45°C · VOL 72%"
+        android:textColor="#2FA87C"
+        android:textSize="10sp"
+        android:textStyle="bold" />
+</LinearLayout>

@@ -1,318 +1,449 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="es">
 <head>
-  <meta charset="utf-8">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Maca Connect</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/components.css" />
 </head>
 <body>
-  <div class="deck-chassis">
-    <!-- BANDA SUPERIOR DE CÁPSULAS LIQUID GLASS -->
-    <header class="floating-chrome" id="titlebar">
-      <div class="chrome-pill chrome-left" id="drag-pill">
-        <div class="brand-chip">M</div>
-        <span class="brand-name">Optical Deck</span>
-        <span class="brand-led warn" id="brand-led"></span>
-      </div>
-
-      <!-- ISLA ÓPTICA CENTRAL -->
-      <div class="optical-island" id="optical-island">
-        <div class="island-tabs" id="island-tabs">
-          <div class="tab-spring" id="tab-spring"></div>
-          <button class="tab-btn active" data-tab="files" onclick="selectTab('files')">
-            Galería <span class="tab-count" id="cnt-files">0</span>
-          </button>
-          <button class="tab-btn" data-tab="clipboard" onclick="selectTab('clipboard')">
-            Portapapeles
-          </button>
-          <button class="tab-btn" data-tab="devices" onclick="selectTab('devices')">
-            Enlace <span class="tab-count" id="cnt-devs">0</span>
-          </button>
-        </div>
-
-        <div class="island-drawer" id="island-drawer">
-          <div class="island-body">
-            <div class="island-row">
-              <div class="island-title">
-                <span class="key-led warn" id="island-led"></span>
-                <span id="island-title">Maca Optical Deck</span>
-              </div>
-              <button class="link-btn" onclick="closeIsland()">Cerrar</button>
-            </div>
-            <div class="island-sub" id="island-sub"></div>
-            <div class="island-bar hidden" id="island-bar"><div class="island-bar-fill" id="island-bar-fill"></div></div>
-            <div class="island-row" id="island-actions"></div>
-          </div>
+  <div class="app-shell">
+    <!-- Cabecera nativa Maca OS (zona derecha reservada para maca-win-controls.py) -->
+    <header class="topbar" id="topbar">
+      <div class="topbar-drag" id="drag-area">
+        <span class="brand-mark">M</span>
+        <span class="brand-title">Maca Connect</span>
+        <div class="host-pill" id="host-pill">
+          <span class="status-dot" id="host-dot"></span>
+          <span id="host-label">Conectando…</span>
         </div>
       </div>
 
-      <div class="chrome-pill chrome-right">
-        <button class="cmd-btn hide-in-compact" onclick="openPalette()" title="Paleta de comandos">
+      <nav class="topnav" id="topnav" aria-label="Secciones">
+        <div class="tab-spring" id="tab-spring"></div>
+        <button class="nav-tab active" data-tab="deck">
+          <span data-icon="deck"></span>
+          <span>Deck</span>
+        </button>
+        <button class="nav-tab" data-tab="files">
+          <span data-icon="files"></span>
+          <span>Galería</span>
+          <span class="nav-badge hidden" id="badge-files">0</span>
+        </button>
+        <button class="nav-tab" data-tab="activity">
+          <span data-icon="activity"></span>
+          <span>Actividad</span>
+          <span class="nav-badge hidden" id="badge-activity">0</span>
+        </button>
+        <button class="nav-tab" data-tab="link">
+          <span data-icon="link"></span>
+          <span>Enlace</span>
+          <span class="nav-badge hidden" id="badge-devs">0</span>
+        </button>
+      </nav>
+
+      <div class="topbar-tools">
+        <button class="cmd-trigger hide-compact" id="btn-palette" title="Paleta de comandos (Ctrl+K)">
+          <span data-icon="search"></span>
           <span class="kbd">Ctrl</span><span class="kbd">K</span>
         </button>
-        <span class="chrome-sep hide-in-compact"></span>
-        <button class="win-btn" id="btn-compact" title="Modo rápido compacto" onclick="toggleCompactMode()">
-          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="10" y1="4" x2="10" y2="20"/></svg>
+        <button class="icon-btn" id="btn-compact" title="Modo compacto">
+          <span data-icon="compact"></span>
         </button>
-        <button class="win-btn hide-in-compact" title="Ocultar en bandeja" onclick="hideToTray()">
-          <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
-        </button>
-        <button class="win-btn hide-in-compact" title="Maximizar" onclick="winToggleMax()">
-          <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
-        </button>
-        <button class="win-btn close" title="Cerrar" onclick="quitApp()">
-          <svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        <button class="icon-btn hide-compact" id="btn-tray" title="Ocultar en bandeja">
+          <span data-icon="tray"></span>
         </button>
       </div>
+
+      <!-- Zona limpia reservada para los controles flotantes de Maca OS -->
+      <div class="os-safe-zone" id="drag-area-right" title="Arrastrar ventana"></div>
     </header>
 
-    <div class="deck-grid">
-      <!-- PANEL IZQUIERDO: HARDWARE TÁCTIL -->
-      <aside class="hardware-bay">
-        <!-- MÓDULO UNIFICADO: OLED + DIAL ÓPTICO + TRANSPORTE -->
-        <section class="instrument-unit" id="dial-module">
-          <div class="dial-aura" id="dial-aura"></div>
+    <div class="offline-banner hidden" id="offline-banner">
+      <span id="offline-text">El servicio local maca-connectd no está activo.</span>
+      <button class="btn-primary" id="btn-start-daemon">Iniciar servicio</button>
+    </div>
 
-          <!-- 1. MICRO-PANTALLA OLED -->
-          <div class="oled-screen">
-            <div class="oled-top">
-              <div class="oled-id">
-                <span class="brand-led warn" id="oled-led"></span>
-                <span class="oled-name" id="oled-device">Sin teléfono</span>
-              </div>
-              <span class="oled-clock" id="oled-clock">--:--</span>
+    <main class="stage">
+      <!-- ==================== VISTA 1: DECK ==================== -->
+      <section class="view" id="view-deck">
+        <div class="deck-grid">
+          <!-- Columna izquierda: Música y Audio en Cerámica Alabastro -->
+          <article class="card-music">
+            <div class="music-eyebrow">
+              <span class="music-live-pill">
+                <span class="music-live-dot" id="music-dot"></span>
+                <span id="music-state-label">AUDIO LOCAL</span>
+              </span>
+              <span id="deck-clock">--:--</span>
             </div>
 
-            <div class="oled-mid">
-              <div class="oled-bat-group">
-                <div class="led-segs" id="oled-bat-segs">
-                  <span class="led-seg"></span><span class="led-seg"></span>
-                  <span class="led-seg"></span><span class="led-seg"></span>
-                  <span class="led-seg"></span><span class="led-seg"></span>
-                  <span class="led-seg"></span><span class="led-seg"></span>
-                  <span class="led-seg"></span><span class="led-seg"></span>
+            <div class="album-stage" id="album-stage">
+              <img id="album-img" class="hidden" alt="Carátula" />
+              <div class="album-fallback" id="album-fallback"></div>
+            </div>
+
+            <div class="music-meta">
+              <div class="music-title" id="media-title">Sin reproducción</div>
+              <div class="music-artist" id="media-artist">Reproduce audio en tu PC o ajusta el volumen</div>
+            </div>
+
+            <div class="wave-block">
+              <canvas class="wave-canvas" id="wave-canvas" width="316" height="44" title="Haz clic o arrastra para saltar"></canvas>
+              <div class="wave-times">
+                <span id="media-pos">00:00</span>
+                <span id="media-len">00:00</span>
+              </div>
+            </div>
+
+            <div class="transport-row">
+              <button class="transport-btn" id="btn-prev" title="Anterior">
+                <span data-icon="prev"></span>
+              </button>
+              <button class="transport-btn play-main" id="btn-play" title="Reproducir / Pausar">
+                <span id="play-icon-slot" data-icon="play"></span>
+              </button>
+              <button class="transport-btn" id="btn-next" title="Siguiente">
+                <span data-icon="next"></span>
+              </button>
+            </div>
+
+            <div class="volume-deck" id="volume-deck" title="Usa la rueda del mouse para ajustar el volumen">
+              <div class="sink-popover hidden" id="sink-popover">
+                <div class="sink-popover-title">Salida de audio</div>
+                <div id="sink-list"></div>
+              </div>
+
+              <div class="volume-top">
+                <span class="volume-readout" id="vol-readout">0% VOL</span>
+                <button class="sink-pill" id="btn-sink-pill" title="Cambiar salida de audio">
+                  <span data-icon="headphones"></span>
+                  <span id="sink-label">Salida por defecto</span>
+                </button>
+              </div>
+
+              <div class="fader-row">
+                <button class="mute-mini" id="btn-mute" title="Silenciar">
+                  <span id="mute-icon-slot" data-icon="volume"></span>
+                </button>
+                <div class="fader-track-wrap">
+                  <div class="fader-ticks" id="fader-ticks"></div>
+                  <input class="fader-input" id="vol-slider" type="range" min="0" max="100" value="0" />
                 </div>
-                <span class="oled-bat-val" id="oled-bat-txt">LINK</span>
               </div>
-              <span class="oled-tag" id="oled-tag">WI-FI · IDLE</span>
             </div>
 
-            <div class="oled-ticker" id="oled-ticker">ESPERANDO CONEXIÓN WI-FI</div>
-          </div>
-
-          <!-- 2. DIAL ÓPTICO + ESPECTRO RADIAL -->
-          <div class="dial-head">
-            <span class="micro-label" id="dial-mode-lbl">CONTROL · VOLUMEN</span>
-            <div class="dial-mode-pill">
-              <button class="mode-btn active" id="mode-vol" onclick="setDialMode('vol')">Vol</button>
-              <button class="mode-btn" id="mode-seek" onclick="setDialMode('seek')">Pista</button>
+            <!-- Resumen completo exclusivo del Modo Compacto -->
+            <div class="compact-dock">
+              <div class="compact-photos hidden" id="compact-photos"></div>
+              <button class="compact-clip-btn hidden" id="compact-clip" title="Clic para copiar el último portapapeles"></button>
+              <div class="compact-actions">
+                <button class="compact-chip primary" id="compact-mirror"><span data-icon="phone"></span><span>Espejo</span></button>
+                <button class="compact-chip" id="compact-share"><span data-icon="upload"></span><span>Enviar</span></button>
+                <button class="compact-chip danger" id="compact-lock"><span data-icon="lock"></span><span>Bloquear</span></button>
+              </div>
             </div>
-          </div>
+          </article>
 
-          <div class="dial-stage">
-            <canvas id="radial-spectrum" width="204" height="204"></canvas>
-            <div class="dial-well">
-              <div class="rotary-knob" id="rotary-knob" title="Gira con la rueda del mouse o arrastra en círculo">
-                <div class="dial-pointer-ring"><div class="dial-notch"></div></div>
-                <div class="dial-core">
-                  <img class="dial-cover" id="media-cover" alt="Carátula">
-                  <div class="dial-readout" id="dial-readout">0%</div>
-                  <div class="dial-sub" id="dial-sub">VOLUMEN</div>
+          <!-- Columna derecha asimétrica -->
+          <div class="deck-right">
+            <!-- Fila 1: Dispositivo enlazado + Espejo Móvil (Cobalto) -->
+            <article class="card-cobalt">
+              <div class="cobalt-left">
+                <div>
+                  <div class="cobalt-head">
+                    <div class="cobalt-title" id="device-hero-title">Tu teléfono</div>
+                    <span class="badge-cobalt-soft" id="device-hero-badge">LISTO</span>
+                  </div>
+                  <div class="cobalt-sub" id="device-hero-sub">Enlaza tu celular por Wi-Fi o conéctalo por USB para abrir el espejo.</div>
+                </div>
+
+                <div class="hidden" id="install-wrap">
+                  <div class="phone-stat-row">
+                    <span id="install-msg">Preparando complemento…</span>
+                    <button class="tile-mini-btn hidden" id="btn-install-retry" type="button">Reintentar</button>
+                  </div>
+                  <div class="install-bar"><div class="install-fill" id="install-fill"></div></div>
+                </div>
+
+                <div class="cobalt-actions">
+                  <button class="btn-cobalt-primary" id="btn-mirror">
+                    <span data-icon="phone"></span>
+                    <span id="btn-mirror-label">Abrir espejo móvil</span>
+                  </button>
+                  <button class="btn-cobalt-ghost" id="btn-quick-share">
+                    <span data-icon="upload"></span>
+                    <span>Enviar archivo</span>
+                  </button>
+                  <button class="btn-cobalt-ghost" id="btn-goto-link">
+                    <span data-icon="qr"></span>
+                    <span>Enlace QR</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="cobalt-stage">
+                <div class="phone-stat-row">
+                  <span>BATERÍA MÓVIL</span>
+                  <strong id="phone-bat-val">--</strong>
+                </div>
+                <div class="bat-bar"><div class="bat-fill" id="phone-bat-fill" style="width: 0%;"></div></div>
+                <div class="phone-stat-row">
+                  <span>RED WI-FI</span>
+                  <span id="phone-wifi-val">Sin reporte</span>
+                </div>
+                <div class="phone-stat-row">
+                  <span>ESPEJO USB</span>
+                  <span id="phone-usb-val">Verificando…</span>
+                </div>
+                <div class="phone-stat-row">
+                  <span>VINCULADOS</span>
+                  <span id="phone-count-val">0 equipos</span>
+                </div>
+              </div>
+            </article>
+
+            <!-- Fila 2: Hub útil en PC (Notificaciones/OTP + Puente rápido de portapapeles y fotos) -->
+            <div class="deck-middle">
+              <article class="card-dark hub-card">
+                <div class="hub-head">
+                  <span class="hub-title-row">
+                    <span data-icon="bell"></span>
+                    <span>Notificaciones y OTP</span>
+                  </span>
+                  <div style="display:flex;gap:4px;">
+                    <button class="link-btn hidden" id="btn-deck-clear-notifs">Limpiar</button>
+                    <button class="link-btn" id="btn-goto-activity">Ver todo</button>
+                  </div>
+                </div>
+                <div class="mini-feed" id="deck-notif-list"></div>
+              </article>
+
+              <article class="card-dark hub-card">
+                <div class="hub-head">
+                  <span class="hub-title-row">
+                    <span data-icon="files"></span>
+                    <span>Puente rápido</span>
+                  </span>
+                  <button class="link-btn" id="btn-goto-files">Abrir galería</button>
+                </div>
+
+                <div class="quick-clip-box" id="deck-clip-box">
+                  <span class="quick-clip-text" id="deck-clip-text">Portapapeles compartido vacío</span>
+                  <button class="btn-xs hidden" id="btn-deck-clip-copy">Copiar</button>
+                </div>
+
+                <div class="recent-photos-row" id="deck-photos-row"></div>
+              </article>
+            </div>
+
+            <!-- Fila 3: Telemetría compacta + Luz nocturna + Bloquear PC -->
+            <div class="deck-bottom">
+              <article class="card-dark card-tele-compact">
+                <div class="tele-left">
+                  <div class="section-label">Telemetría PC</div>
+                  <div class="tele-metrics">
+                    <div class="tele-line"><span>CPU</span><strong id="stat-cpu">--%</strong></div>
+                    <div class="tele-line"><span>RAM</span><strong id="stat-ram">-- / --G</strong></div>
+                    <div class="tele-line"><span>TEMP</span><strong id="stat-temp">--°C</strong></div>
+                  </div>
+                </div>
+                <div class="tele-right">
+                  <div class="tele-head">
+                    <span class="section-label">CPU · RAM</span>
+                    <span class="badge-jade" id="stat-health">ESTABLE</span>
+                  </div>
+                  <div class="tele-chart-box">
+                    <canvas class="tele-canvas" id="tele-canvas" width="220" height="60"></canvas>
+                  </div>
+                </div>
+              </article>
+
+              <div class="action-tile" id="tile-night" role="button" tabindex="0">
+                <div class="tile-top">
+                  <div>
+                    <div class="tile-title">Luz nocturna</div>
+                    <div class="tile-sub" id="night-sub">Filtro cálido</div>
+                  </div>
+                  <span class="night-indicator" id="night-dot"></span>
+                </div>
+                <div class="tile-bottom">
+                  <span class="section-label" id="night-state-tag">APAGADA</span>
+                  <span data-icon="moon"></span>
+                </div>
+              </div>
+
+              <div class="action-tile tile-vermilion" id="tile-lock" role="button" tabindex="0">
+                <div class="tile-top">
+                  <div>
+                    <div class="tile-title">Bloquear PC</div>
+                    <div class="tile-sub">Sesión inmediata</div>
+                  </div>
+                  <span data-icon="lock"></span>
+                </div>
+                <div class="tile-bottom">
+                  <button class="tile-mini-btn" id="btn-suspend" type="button">Suspender</button>
+                  <span class="section-label" style="color: rgba(255,248,245,0.78);">ENERGÍA</span>
                 </div>
               </div>
             </div>
           </div>
+        </div>
+      </section>
 
-          <div class="dial-track-info">
-            <div class="dial-song" id="media-title">Sin reproducción</div>
-            <div class="dial-artist" id="media-artist">Gira el dial para ajustar el audio</div>
-          </div>
-
-          <!-- 3. TRANSPORTE EN ZÓCALO -->
-          <div class="transport-socket">
-            <button class="t-key" onclick="mediaAction('previous')" title="Anterior">
-              <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
-            </button>
-            <button class="t-key" id="media-play-btn" onclick="mediaAction('play-pause')" title="Reproducir / Pausar">
-              <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-            </button>
-            <button class="t-key" onclick="mediaAction('next')" title="Siguiente">
-              <svg viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
-            </button>
-            <button class="t-key stroke-ic" id="btn-mute" onclick="toggleMute()" title="Silenciar audio">
-              <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-            </button>
-          </div>
-        </section>
-
-        <!-- GLASS KEYCAPS EN ZÓCALOS 3D -->
-        <div class="keycap-grid">
-          <div class="keycap-socket">
-            <button class="glass-keycap" id="key-mirror" onclick="handleMirrorKey()">
-              <div class="keycap-top">
-                <svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-                <span class="key-led warn" id="mirror-led"></span>
-              </div>
+      <!-- ==================== VISTA 2: GALERÍA Y ARCHIVOS ==================== -->
+      <section class="view hidden" id="view-files">
+        <div class="two-col-view">
+          <article class="card-dark panel-scroll">
+            <div class="panel-head">
               <div>
-                <span class="keycap-lbl" id="mirror-lbl">Pantalla</span>
-                <span class="keycap-sub" id="mirror-sub">Instalar en 1 clic</span>
+                <div class="panel-title">Recibidos del teléfono</div>
+                <div class="section-label" id="incoming-dir-label">Carpeta de descargas</div>
               </div>
-            </button>
-          </div>
+              <button class="btn-secondary" id="btn-open-incoming">
+                <span data-icon="folder"></span>
+                <span>Abrir carpeta</span>
+              </button>
+            </div>
+            <div class="scroll-body">
+              <div class="photo-grid hidden" id="photo-grid"></div>
+              <div class="row-list" id="incoming-list"></div>
+            </div>
+          </article>
 
-          <div class="keycap-socket">
-            <button class="glass-keycap" id="key-send" onclick="pickAndShare()">
-              <div class="keycap-top">
-                <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                <span class="key-led ok" id="send-led"></span>
-              </div>
+          <article class="card-dark panel-scroll">
+            <div class="panel-head">
               <div>
-                <span class="keycap-lbl">Enviar</span>
-                <span class="keycap-sub">Mandar al móvil</span>
+                <div class="panel-title">Compartidos con el teléfono</div>
+                <div class="section-label">Arrastra cualquier archivo a esta ventana</div>
               </div>
-            </button>
-          </div>
+              <button class="btn-primary" id="btn-pick-share">
+                <span data-icon="upload"></span>
+                <span>Elegir archivos</span>
+              </button>
+            </div>
+            <div class="scroll-body">
+              <div class="row-list" id="shared-list"></div>
+            </div>
+          </article>
         </div>
+      </section>
 
-        <!-- RESUMEN COMPACTO -->
-        <div class="compact-only">
-          <div class="compact-photos" id="compact-photos"></div>
-          <button class="compact-clip-btn hidden" id="compact-clip" onclick="copyLatestClip()"></button>
+      <!-- ==================== VISTA 3: ACTIVIDAD ==================== -->
+      <section class="view hidden" id="view-activity">
+        <div class="split-equal">
+          <article class="card-dark panel-scroll">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Notificaciones del teléfono</div>
+                <div class="section-label">Detección automática de códigos OTP</div>
+              </div>
+              <button class="btn-secondary" id="btn-clear-notifs">Limpiar</button>
+            </div>
+            <div class="scroll-body">
+              <div class="row-list" id="notif-list"></div>
+            </div>
+          </article>
+
+          <article class="card-dark panel-scroll">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Portapapeles sincronizado</div>
+                <div class="section-label">Envía texto o enlaces al instante</div>
+              </div>
+            </div>
+            <form class="clip-compose" id="clip-form">
+              <input class="text-input selectable" id="clip-input" type="text" placeholder="Escribe o pega texto para enviar al teléfono…" />
+              <button class="btn-primary" type="submit">Enviar</button>
+            </form>
+            <div class="scroll-body">
+              <div class="row-list" id="clip-list"></div>
+            </div>
+          </article>
         </div>
+      </section>
 
-        <!-- NOTIFICACIONES Y CÓDIGOS OTP -->
-        <div class="notif-bay">
-          <div class="bay-head">
-            <span class="micro-label">NOTIFICACIONES · <span id="notif-count">0</span></span>
-            <button class="link-btn hidden" id="btn-clear-notifs" onclick="clearNotifications()">Limpiar</button>
-          </div>
-          <div class="notif-feed" id="notif-list"></div>
-        </div>
-      </aside>
-
-      <!-- ÁREA DERECHA: CONTENIDO A ANCHO COMPLETO -->
-      <main class="content-stage">
-        <!-- VISTA 1: GALERÍA Y ARCHIVOS -->
-        <div class="pane" id="pane-files">
-          <div class="drop-strip" onclick="pickAndShare()">
+      <!-- ==================== VISTA 4: ENLACE ==================== -->
+      <section class="view hidden" id="view-link">
+        <div class="two-col-view">
+          <article class="pair-ceramic">
             <div>
-              <b>Enviar archivos al teléfono</b>
-              <span>Arrastra y suelta en cualquier parte del cristal o haz clic para seleccionar</span>
+              <div class="music-eyebrow" style="justify-content:center;">VINCULACIÓN LOCAL WI-FI</div>
+              <div class="music-title" style="margin-top:4px;">Escanea desde Maca Connect</div>
             </div>
-            <button class="btn primary xs" type="button">Elegir archivos</button>
-          </div>
 
-          <div class="block hidden" id="shared-wrap">
-            <div class="block-head"><span class="block-title">Listos para descargar en tu teléfono</span></div>
-            <div class="row-list" id="shared-list"></div>
-          </div>
+            <div class="qr-box" id="qr-box">Generando QR…</div>
 
-          <div class="gallery-tray">
-            <div class="block-head">
+            <div>
+              <div class="music-eyebrow" style="justify-content:center;">PIN DE 6 DÍGITOS</div>
+              <div class="pin-code selectable" id="pair-pin">------</div>
+            </div>
+
+            <div class="url-box selectable" id="pair-url">Esperando ticket…</div>
+
+            <div class="pair-btns">
+              <button class="btn-ceramic dark" id="btn-copy-pin"><span data-icon="copy"></span><span>Copiar PIN</span></button>
+              <button class="btn-ceramic" id="btn-copy-url"><span data-icon="copy"></span><span>Copiar enlace</span></button>
+              <button class="btn-ceramic" id="btn-regen-pair">Nuevo código</button>
+            </div>
+          </article>
+
+          <article class="card-dark panel-scroll">
+            <div class="panel-head">
               <div>
-                <div class="block-title">Fotos recibidas</div>
-                <div class="block-sub">Clic para ampliar · pasa el cursor para copiar imagen o borrar</div>
+                <div class="panel-title">Dispositivos vinculados</div>
+                <div class="section-label" id="lan-meta-label">Red local</div>
               </div>
-              <button class="btn xs" onclick="openDownloads()">Abrir carpeta</button>
             </div>
-            <div class="photo-grid" id="photo-grid"></div>
-          </div>
-
-          <div class="block hidden" id="others-wrap">
-            <div class="block-head"><span class="block-title">Documentos y otros archivos</span></div>
-            <div class="row-list" id="incoming-other-list"></div>
-          </div>
+            <div class="scroll-body">
+              <div class="row-list" id="devices-list"></div>
+            </div>
+          </article>
         </div>
+      </section>
+    </main>
 
-        <!-- VISTA 2: PORTAPAPELES -->
-        <div class="pane hidden" id="pane-clipboard">
-          <div class="gallery-tray">
-            <div class="block-head">
-              <div>
-                <div class="block-title">Portapapeles sincronizado</div>
-                <div class="block-sub">Disponible al instante en tu PC y en tu teléfono</div>
-              </div>
-            </div>
-            <textarea id="clip-input" placeholder="Pega un enlace, código o nota..."></textarea>
-            <div style="display:flex;justify-content:flex-end;">
-              <button class="btn primary xs" onclick="sendClipboard()">Sincronizar</button>
-            </div>
-            <div class="block-head" style="margin-top:4px;"><span class="block-title">Historial reciente</span></div>
-            <div class="row-list" id="clip-list"></div>
-          </div>
+    <!-- Barra de estado inferior limpia -->
+    <footer class="statusbar">
+      <span id="status-left">Conectando con maca-connectd…</span>
+      <span class="statusbar-hint">Ctrl+K comandos · Arrastra archivos para enviar</span>
+    </footer>
+
+    <!-- Paleta de comandos Ctrl+K -->
+    <div class="palette-backdrop hidden" id="palette">
+      <div class="palette-card">
+        <div class="palette-head">
+          <span data-icon="search"></span>
+          <input class="palette-input selectable" id="palette-input" type="text" placeholder="Buscar acción… (espejo, QR, audio, luz nocturna…)" />
+          <span class="kbd">Esc</span>
         </div>
-
-        <!-- VISTA 3: ENLACE QR Y DISPOSITIVOS -->
-        <div class="pane hidden" id="pane-devices">
-          <div class="gallery-tray">
-            <div class="block-head">
-              <div>
-                <div class="block-title">Emparejar un teléfono</div>
-                <div class="block-sub">Escanea el código QR o usa el PIN de 6 dígitos en tu red Wi-Fi</div>
-              </div>
-              <button class="btn xs" onclick="loadPairTicket()">Nuevo código</button>
-            </div>
-            <div class="pair-box">
-              <div class="qr-frame" id="qr-frame">
-                <span style="color:#52525b;font-size:11.5px;">Generando QR...</span>
-              </div>
-              <div>
-                <div class="micro-label">PIN MANUAL</div>
-                <div class="pin-big selectable" id="pair-pin">------</div>
-                <div class="url-pill selectable" id="pair-url">Cargando...</div>
-                <div style="margin-top:10px;display:flex;gap:6px;">
-                  <button class="btn primary xs" onclick="copyPairUrl()">Copiar enlace</button>
-                  <button class="btn xs" onclick="copyPairPin()">Copiar PIN</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="block-head" style="margin-top:6px;"><span class="block-title">Dispositivos autorizados</span></div>
-            <div class="row-list" id="devices-list"></div>
-
-            <div class="diag-strip">
-              <span class="selectable" id="diag-net">RED LOCAL</span>
-              <span id="diag-ws">EVENTOS EN ESPERA</span>
-              <span id="diag-ver">MACA OPTICAL DECK v1.1.1</span>
-            </div>
-          </div>
-        </div>
-      </main>
-    </div>
-  </div>
-
-  <!-- PALETA CTRL+K -->
-  <div class="palette-backdrop hidden" id="palette" onclick="closePalette()">
-    <div class="palette-box" onclick="event.stopPropagation()">
-      <div class="palette-in">
-        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-        <input type="text" id="palette-input" placeholder="Buscar comando..." oninput="renderPaletteList()">
-        <span class="kbd">Esc</span>
+        <div class="palette-list" id="palette-list"></div>
       </div>
-      <div class="palette-list" id="palette-list"></div>
     </div>
+
+    <!-- Drag & Drop -->
+    <div class="drop-overlay hidden" id="drop-overlay">
+      <span data-icon="upload"></span>
+      <strong>Suelta para compartir con tu teléfono</strong>
+    </div>
+
+    <!-- Lightbox completo -->
+    <div class="lightbox hidden" id="lightbox">
+      <img id="lightbox-img" alt="Vista previa" />
+      <div class="lightbox-name" id="lightbox-name"></div>
+      <div class="pair-btns">
+        <button class="btn-primary hidden" id="lightbox-copy"><span data-icon="copy"></span><span>Copiar imagen</span></button>
+        <button class="btn-secondary hidden" id="lightbox-open"><span data-icon="external"></span><span>Abrir archivo</span></button>
+        <button class="btn-secondary" id="lightbox-close">Cerrar</button>
+      </div>
+    </div>
+
+    <div class="toast hidden" id="toast"></div>
   </div>
 
-  <!-- DRAG & DROP OVERLAY -->
-  <div class="drop-overlay hidden" id="drop-overlay">
-    <div class="drop-box">
-      <b>Suelta para enviar a tu teléfono</b>
-      <span>Aparecerán al instante listos para descargar</span>
-    </div>
-  </div>
-
-  <!-- LIGHTBOX DE FOTO -->
-  <div class="lightbox hidden" id="lightbox" onclick="closeLightbox()">
-    <img id="lb-img" alt="Vista previa" onclick="event.stopPropagation()">
-    <div class="lightbox-bar" onclick="event.stopPropagation()">
-      <span id="lb-name" style="font-size:12px;color:var(--t2);"></span>
-      <button class="btn primary xs" onclick="copyLightboxImage()">Copiar imagen</button>
-      <button class="btn xs" onclick="openLightboxExternal()">Abrir</button>
-      <button class="btn xs" onclick="closeLightbox()">Cerrar</button>
-    </div>
-  </div>
-
-  <div class="toast hidden" id="toast"></div>
-  <script src="app.js"></script>
+  <script src="js/icons.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@ mod daemon;
 
 use maca_connect_proto::{
     ClipboardEntry, LocalFilesResponse, MediaStatus, PairTicket, PhoneNotification,
-    PhoneTelemetry, StatusResponse, ThemeAccent,
+    PhoneTelemetry, ScreenshotResponse, StatusResponse, SystemStats, ThemeAccent,
 };
 use serde::Serialize;
 use std::sync::{
@@ -34,6 +34,8 @@ struct DashboardSnapshot {
     theme: ThemeAccent,
     scrcpy: daemon::ScrcpyStatus,
     volume: daemon::AudioVolumeState,
+    system_stats: Option<SystemStats>,
+    audio_sinks: Vec<daemon::AudioSinkInfo>,
     mirror_installing: bool,
     compact_mode: bool,
 }
@@ -44,7 +46,7 @@ async fn cmd_snapshot(mode: State<'_, AppModeState>) -> Result<DashboardSnapshot
     let mirror_installing = mode.mirror_installing.load(Ordering::Relaxed);
     tauri::async_runtime::spawn_blocking(move || {
         let port = daemon::daemon_port();
-        let scrcpy = daemon::check_scrcpy_status();
+        let scrcpy = daemon::check_scrcpy_status_cached();
         let volume = daemon::get_system_volume();
         let theme = daemon::fetch_theme().unwrap_or(ThemeAccent {
             primary: "#7aa2f7".into(),
@@ -68,6 +70,8 @@ async fn cmd_snapshot(mode: State<'_, AppModeState>) -> Result<DashboardSnapshot
                 theme,
                 scrcpy,
                 volume,
+                system_stats: daemon::fetch_system_stats().ok(),
+                audio_sinks: daemon::fetch_audio_sinks().unwrap_or_default(),
                 mirror_installing,
                 compact_mode,
             },
@@ -87,6 +91,8 @@ async fn cmd_snapshot(mode: State<'_, AppModeState>) -> Result<DashboardSnapshot
                 theme,
                 scrcpy,
                 volume,
+                system_stats: None,
+                audio_sinks: Vec::new(),
                 mirror_installing,
                 compact_mode,
             },
@@ -94,6 +100,48 @@ async fn cmd_snapshot(mode: State<'_, AppModeState>) -> Result<DashboardSnapshot
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_system_stats() -> Result<SystemStats, String> {
+    tauri::async_runtime::spawn_blocking(daemon::fetch_system_stats)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_set_night_light(enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::set_night_light(enabled))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_power_action(action: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::run_power_action(&action))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_list_audio_sinks() -> Result<Vec<daemon::AudioSinkInfo>, String> {
+    tauri::async_runtime::spawn_blocking(daemon::fetch_audio_sinks)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_set_audio_sink(name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::set_audio_sink(&name))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn cmd_take_screenshot() -> Result<ScreenshotResponse, String> {
+    tauri::async_runtime::spawn_blocking(daemon::take_screenshot)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -429,6 +477,9 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let WindowEvent::Focused(focused) = event {
+                let _ = window.emit("maca-window-active", *focused);
+            }
             if let WindowEvent::DragDrop(ev) = event {
                 match ev {
                     DragDropEvent::Enter { .. } => {
@@ -475,6 +526,12 @@ fn main() {
             cmd_get_volume,
             cmd_set_volume,
             cmd_toggle_mute,
+            cmd_system_stats,
+            cmd_set_night_light,
+            cmd_power_action,
+            cmd_list_audio_sinks,
+            cmd_set_audio_sink,
+            cmd_take_screenshot,
             cmd_copy_image_clipboard,
             cmd_launch_scrcpy,
             cmd_install_mirror_deps,

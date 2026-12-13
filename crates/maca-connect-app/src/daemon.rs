@@ -1,9 +1,9 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use maca_connect_proto::{
     ClipboardEntry, ClipboardPayload, FileEntry, LocalFilesResponse, MediaActionRequest,
     MediaSeekRequest,
     MediaStatus, PairTicket, PhoneNotification, PhoneTelemetry, ShareFileRequest, StatusResponse,
-    sanitize_filename, ThemeAccent, DEFAULT_PORT,
+    NightLightRequest, PowerActionRequest, ScreenshotResponse, SystemStats, sanitize_filename, ThemeAccent, DEFAULT_PORT,
 };
 use std::{
     env, fs,
@@ -11,7 +11,8 @@ use std::{
     net::TcpStream,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Duration,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 pub fn daemon_port() -> u16 {
@@ -69,6 +70,75 @@ fn local_http(method: &str, path: &str, body: Option<&str>) -> Result<(u16, Stri
         .and_then(|c| c.parse().ok())
         .unwrap_or(500);
     Ok((status, resp_body.to_string()))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioSinkInfo {
+    pub name: String,
+    pub description: String,
+    pub is_default: bool,
+}
+
+#[derive(Serialize)]
+struct SetAudioSinkBody<'a> {
+    name: &'a str,
+}
+
+pub fn fetch_system_stats() -> Result<SystemStats, String> {
+    let (status, body) = local_http("GET", "/local/system/stats", None)?;
+    if status != 200 {
+        return Err(format!("Error obteniendo telemetría del sistema ({})", status));
+    }
+    serde_json::from_str(&body).map_err(|e| format!("JSON inválido de stats: {}", e))
+}
+
+pub fn set_night_light(enabled: bool) -> Result<(), String> {
+    let payload = serde_json::to_string(&NightLightRequest { enabled }).map_err(|e| e.to_string())?;
+    let (status, _) = local_http("POST", "/local/system/night-light", Some(&payload))?;
+    if status == 204 || status == 200 {
+        Ok(())
+    } else {
+        Err(format!("No se pudo cambiar la luz nocturna ({})", status))
+    }
+}
+
+pub fn run_power_action(action: &str) -> Result<(), String> {
+    let payload = serde_json::to_string(&PowerActionRequest {
+        action: action.to_string(),
+    })
+    .map_err(|e| e.to_string())?;
+    let (status, _) = local_http("POST", "/local/system/power", Some(&payload))?;
+    if status == 204 || status == 200 {
+        Ok(())
+    } else {
+        Err(format!("Acción de energía rechazada ({})", status))
+    }
+}
+
+pub fn fetch_audio_sinks() -> Result<Vec<AudioSinkInfo>, String> {
+    let (status, body) = local_http("GET", "/local/audio/sinks", None)?;
+    if status != 200 {
+        return Err(format!("Error listando salidas de audio ({})", status));
+    }
+    serde_json::from_str(&body).map_err(|e| format!("JSON inválido de salidas de audio: {}", e))
+}
+
+pub fn set_audio_sink(name: &str) -> Result<(), String> {
+    let payload = serde_json::to_string(&SetAudioSinkBody { name }).map_err(|e| e.to_string())?;
+    let (status, _) = local_http("POST", "/local/audio/sinks", Some(&payload))?;
+    if status == 204 || status == 200 {
+        Ok(())
+    } else {
+        Err(format!("No se pudo activar la salida de audio ({})", status))
+    }
+}
+
+pub fn take_screenshot() -> Result<ScreenshotResponse, String> {
+    let (status, body) = local_http("POST", "/local/screenshot", Some("{}"))?;
+    if status != 200 {
+        return Err(format!("No se pudo capturar la pantalla ({}): {}", status, body.trim()));
+    }
+    serde_json::from_str(&body).map_err(|e| format!("JSON inválido de captura: {}", e))
 }
 
 pub fn fetch_status() -> Result<StatusResponse, String> {
@@ -396,6 +466,31 @@ pub fn parse_adb_devices_output(raw: &str) -> Option<String> {
     None
 }
 
+static SCRCPY_CACHE: OnceLock<Mutex<Option<(Instant, ScrcpyStatus)>>> = OnceLock::new();
+
+pub fn invalidate_scrcpy_cache() {
+    let lock = SCRCPY_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = None;
+    }
+}
+
+pub fn check_scrcpy_status_cached() -> ScrcpyStatus {
+    let lock = SCRCPY_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock() {
+        if let Some((ts, ref cached)) = *guard {
+            if ts.elapsed() < Duration::from_secs(25) {
+                return cached.clone();
+            }
+        }
+    }
+    let fresh = check_scrcpy_status();
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some((Instant::now(), fresh.clone()));
+    }
+    fresh
+}
+
 pub fn check_scrcpy_status() -> ScrcpyStatus {
     let scrcpy_installed = Command::new("scrcpy")
         .arg("--version")
@@ -670,6 +765,7 @@ where
         .unwrap_or_default();
 
     if status.success() {
+        invalidate_scrcpy_cache();
         let after = check_scrcpy_status();
         if after.scrcpy_installed {
             on_progress("done", "Complemento instalado · Pantalla lista");

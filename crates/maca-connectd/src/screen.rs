@@ -15,9 +15,9 @@ pub struct StreamPreset {
 
 pub fn preset_from_name(name: Option<&str>) -> StreamPreset {
     match name.unwrap_or("balanced") {
-        "fast" => StreamPreset { width: 960, fps: 24, quality: 8 },
-        "hd" => StreamPreset { width: 1600, fps: 15, quality: 4 },
-        _ => StreamPreset { width: 1280, fps: 20, quality: 6 },
+        "fast" => StreamPreset { width: 800, fps: 15, quality: 10 },
+        "hd" => StreamPreset { width: 1280, fps: 12, quality: 6 },
+        _ => StreamPreset { width: 1024, fps: 15, quality: 8 },
     }
 }
 
@@ -138,8 +138,19 @@ mod tests {
 
     #[test]
     fn selects_valid_presets() {
-        assert_eq!(preset_from_name(Some("fast")).fps, 24);
-        assert_eq!(preset_from_name(Some("hd")).width, 1600);
-        assert_eq!(preset_from_name(None).width, 1280);
+        let fast = preset_from_name(Some("fast"));
+        assert_eq!(fast.width, 800);
+        assert_eq!(fast.fps, 15);
+        assert_eq!(fast.quality, 10);
+
+        let balanced = preset_from_name(None);
+        assert_eq!(balanced.width, 1024);
+        assert_eq!(balanced.fps, 15);
+        assert_eq!(balanced.quality, 8);
+
+        let hd = preset_from_name(Some("hd"));
+        assert_eq!(hd.width, 1280);
+        assert_eq!(hd.fps, 12);
+        assert_eq!(hd.quality, 6);
     }
 }

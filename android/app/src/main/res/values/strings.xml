@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Maca Connect</string>
+    <string name="widget_deck_label">Maca Connect · Control</string>
+    <string name="widget_deck_desc">Control rápido de música, volumen y bloqueo para tu PC con Maca OS.</string>
+    <string name="widget_status_label">Maca Connect · Telemetría PC</string>
+    <string name="widget_status_desc">Estado en vivo de CPU, RAM y temperatura de tu PC.</string>
+</resources>

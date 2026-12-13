@@ -387,6 +387,125 @@ async fn handle_text_command(state: &AppState, socket: &mut WebSocket, txt: &str
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct PairLandingQuery {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    pin: String,
+    #[serde(default)]
+    pair: String,
+}
+
+fn locate_apk_path() -> Option<std::path::PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(home) = env::var("HOME") {
+        let h = std::path::PathBuf::from(home);
+        candidates.push(h.join(".local/share/maca-connect/maca-connect.apk"));
+        candidates.push(h.join("dev/maca-connect/android/app/build/outputs/apk/debug/app-debug.apk"));
+    }
+    candidates.push(std::path::PathBuf::from("/usr/local/share/maca-connect/maca-connect.apk"));
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+async fn api_download_apk() -> Result<impl IntoResponse, (StatusCode, String)> {
+    let Some(apk_path) = locate_apk_path() else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "APK no encontrado en este equipo. Compílalo primero en Maca OS.".to_string(),
+        ));
+    };
+    let bytes = tokio::fs::read(&apk_path)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("No se pudo leer APK: {}", e)))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/vnd.android.package-archive"),
+            (header::CONTENT_DISPOSITION, "attachment; filename=\"maca-connect.apk\""),
+        ],
+        bytes,
+    ))
+}
+
+async fn pair_landing_page(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<PairLandingQuery>,
+) -> Html<String> {
+    let host = detect_lan_ip();
+    let port = state.port;
+    let code = if !q.code.trim().is_empty() {
+        q.code.trim().to_string()
+    } else {
+        q.pair.trim().to_string()
+    };
+    let pin = q.pin.trim().to_string();
+    let has_apk = locate_apk_path().is_some();
+    let intent_uri = format!(
+        "intent://pair?host={host}&port={port}&code={code}#Intent;scheme=macaconnect;package=org.macaos.connect;end"
+    );
+    let custom_uri = format!("macaconnect://pair?host={host}&port={port}&code={code}");
+    let web_uri = if code.is_empty() {
+        "/".to_string()
+    } else {
+        format!("/?pair={code}")
+    };
+    let pin_html = if pin.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"pin\">PIN: <b>{pin}</b></div>")
+    };
+    let apk_btn = if has_apk {
+        "<a class=\"btn sec\" href=\"/download/maca-connect.apk\">Descargar Maca Connect (.APK)</a>"
+    } else {
+        "<div class=\"note\">Compila el APK en tu PC para activar la descarga directa aquí.</div>"
+    };
+
+    let html = format!(r##"<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>Maca Optical Deck · Enlace</title>
+  <style>
+    *{{box-sizing:border-box}}
+    body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;font-family:Inter,system-ui,sans-serif;color:#f5f7fa;background:radial-gradient(circle at 20% 10%,#252b38,#0d1017 65%)}}
+    .card{{width:100%;max-width:400px;padding:22px;border-radius:22px;background:linear-gradient(175deg,rgba(45,50,64,.88),rgba(18,21,28,.96));border:1px solid rgba(255,255,255,.22);box-shadow:0 24px 60px rgba(0,0,0,.6)}}
+    .pill{{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);font-size:11px;font-weight:700;letter-spacing:.9px}}
+    .dot{{width:8px;height:8px;border-radius:50%;background:#34d399;box-shadow:0 0 10px #34d399}}
+    h1{{margin:16px 0 6px;font-size:21px}}
+    p{{margin:0 0 16px;font-size:13px;color:#9aa3b5;line-height:1.45}}
+    .oled{{background:#050608;border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:12px 14px;margin-bottom:16px;font-family:ui-monospace,monospace;font-size:12px;color:#7dcfff}}
+    .pin{{margin-top:6px;color:#f5f7fa;font-size:16px;letter-spacing:2px}}
+    .btn{{display:block;width:100%;text-align:center;text-decoration:none;padding:13px 16px;border-radius:999px;font-size:14px;font-weight:700;margin-bottom:10px}}
+    .btn.pri{{background:linear-gradient(180deg,#f5f7fa,#d5dce8);color:#090b10}}
+    .btn.sec{{background:rgba(125,207,255,.14);color:#7dcfff;border:1px solid rgba(125,207,255,.45)}}
+    .link{{display:block;text-align:center;margin-top:8px;font-size:12px;color:#8c94a6;text-decoration:none}}
+    .note{{font-size:12px;color:#8c94a6;text-align:center;margin:8px 0}}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="pill"><span class="dot"></span> MACA OPTICAL DECK</div>
+    <h1>Enlazar con tu PC</h1>
+    <p>Abre la app nativa de Maca Connect para conectar al instante por Wi-Fi, o descárgala directo desde tu laptop.</p>
+    <div class="oled">
+      <div>EQUIPO · {host}:{port}</div>
+      {pin_html}
+    </div>
+    <a class="btn pri" id="open-app" href="{intent_uri}">Abrir en Maca Connect</a>
+    {apk_btn}
+    <a class="link" href="{web_uri}">Usar interfaz web sin instalar</a>
+  </div>
+  <script>
+    if (/Android/i.test(navigator.userAgent) && "{code}" !== "") {{
+      setTimeout(function() {{ window.location.href = "{custom_uri}"; }}, 350);
+    }}
+  </script>
+</body>
+</html>"##);
+    Html(html)
+}
+
 async fn index_html() -> Html<&'static str> {
     Html(web_ui::MOBILE_HTML)
 }
@@ -434,6 +553,93 @@ async fn local_status(
     Ok(Json(build_status(&state, &data)))
 }
 
+async fn local_system_stats(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<SystemStats>, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let st = state.clone();
+    let stats = tokio::task::spawn_blocking(move || st.sys.stats())
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(stats))
+}
+
+async fn local_set_night_light(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<NightLightRequest>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    require_loopback(addr)?;
+    state.sys.set_night_light(req.enabled);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn local_power(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(req): Json<PowerActionRequest>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    require_loopback(addr)?;
+    if exec_power_action(&req.action) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err((StatusCode::BAD_REQUEST, "Acción de energía inválida".to_string()))
+    }
+}
+
+async fn local_list_audio_sinks(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+) -> Result<Json<Vec<audio::AudioSink>>, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let sinks = tokio::task::spawn_blocking(audio::list_audio_sinks)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(sinks))
+}
+
+async fn local_set_audio_sink(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(req): Json<audio::SetSinkRequest>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let name = req.name;
+    let ok = tokio::task::spawn_blocking(move || audio::set_default_sink(&name))
+        .await
+        .unwrap_or(false);
+    if ok {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err((StatusCode::BAD_REQUEST, "No se pudo cambiar la salida de audio".to_string()))
+    }
+}
+
+async fn local_take_screenshot(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<ScreenshotResponse>, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let path = state.screenshot_path.clone();
+    let res = tokio::task::spawn_blocking(move || capture_screenshot(&path))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(res))
+}
+
+async fn local_latest_screenshot(
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    require_loopback(addr)?;
+    let bytes = tokio::fs::read(&state.screenshot_path)
+        .await
+        .map_err(|_| (StatusCode::NOT_FOUND, "Sin captura disponible".to_string()))?;
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok((h, bytes))
+}
+
 async fn local_create_pair(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     State(state): State<Arc<AppState>>,
@@ -443,7 +649,7 @@ async fn local_create_pair(
     let pin = random_pin_6();
     let ttl = 300u64;
     let host = detect_lan_ip();
-    let url = format!("http://{}:{}/?pair={}", host, state.port, code);
+    let url = format!("http://{}:{}/pair?code={}&pin={}", host, state.port, code, pin);
     let qr_svg = build_qr_svg(&url);
 
     let mut guard = state.pending_pair.write().await;
@@ -1678,6 +1884,8 @@ async fn main() {
     tokio::spawn(udp_input_loop(state.clone()));
     let app = Router::new()
         .route("/", get(index_html))
+        .route("/pair", get(pair_landing_page))
+        .route("/download/maca-connect.apk", get(api_download_apk))
         .route("/manifest.webmanifest", get(pwa_manifest))
         .route("/icon.svg", get(app_icon_svg))
         .route("/app.css", get(app_css))
@@ -1699,6 +1907,12 @@ async fn main() {
         .route("/local/media/art", get(local_media_art))
         .route("/local/media/seek", post(local_media_seek))
         .route("/local/audio/spectrum/ws", get(local_audio_spectrum_ws))
+        .route("/local/system/stats", get(local_system_stats))
+        .route("/local/system/night-light", post(local_set_night_light))
+        .route("/local/system/power", post(local_power))
+        .route("/local/audio/sinks", get(local_list_audio_sinks).post(local_set_audio_sink))
+        .route("/local/screenshot", post(local_take_screenshot))
+        .route("/local/screenshot/latest", get(local_latest_screenshot))
         .route("/api/phone/telemetry", post(api_phone_telemetry))
         .route("/api/phone/notifications", post(api_phone_notifications))
         .route("/api/udp/info", get(api_udp_info))

@@ -1,1 +1,14 @@
 /target/
+*.bak
+*.bak_*
+*.bak_egui/
+crates/maca-connect-app.bak_egui/
+android/.gradle/
+android/.kotlin/
+android/.bak_v10/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+android/.idea/
+*.iml

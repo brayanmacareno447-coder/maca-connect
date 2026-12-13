@@ -88,8 +88,6 @@ body {
   padding: 0 10px;
   border-radius: 999px;
   background: linear-gradient(180deg, var(--glass-pill-top), var(--glass-pill-bot));
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
   border: 1px solid var(--rim-hi);
   box-shadow:
     0 8px 22px rgba(0, 0, 0, 0.36),
@@ -140,8 +138,6 @@ body {
   max-width: 450px;
   border-radius: 22px;
   background: linear-gradient(180deg, var(--glass-pill-top), var(--glass-pill-bot));
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
   border: 1px solid var(--rim-hi);
   box-shadow:
     0 12px 30px rgba(0, 0, 0, 0.42),
@@ -512,7 +508,7 @@ body {
   border: 1.5px solid rgba(255, 255, 255, 0.30);
   box-shadow:
     0 10px 24px rgba(0, 0, 0, 0.65),
-    0 0 calc(10px + var(--bass) * 18px) color-mix(in srgb, var(--accent) 32%, transparent),
+    0 0 14px color-mix(in srgb, var(--accent) 22%, transparent),
     inset 0 2px 2px rgba(255, 255, 255, 0.32),
     inset 0 -4px 8px rgba(0, 0, 0, 0.72);
   display: grid;
@@ -868,7 +864,6 @@ body.is-compact .compact-only { display: flex; flex-direction: column; gap: 8px;
   position: absolute; top: 7px; right: 7px;
   padding: 3px; border-radius: 999px;
   background: rgba(14, 16, 22, 0.78);
-  backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, 0.20);
   display: flex; gap: 3px; opacity: 0; transition: opacity 0.14s ease;
 }
@@ -956,8 +951,7 @@ textarea:focus { border-color: var(--rim-hi); }
 /* PALETA CTRL+K, DRAG OVERLAY, LIGHTBOX, TOAST */
 .palette-backdrop {
   position: fixed; inset: 0; z-index: 96;
-  background: rgba(7, 9, 13, 0.68); backdrop-filter: blur(10px);
-  display: flex; align-items: flex-start; justify-content: center; padding-top: 84px;
+  background: rgba(7, 9, 13, 0.68);  display: flex; align-items: flex-start; justify-content: center; padding-top: 84px;
 }
 .palette-box {
   width: 100%; max-width: 480px; border-radius: 16px;
@@ -979,8 +973,7 @@ textarea:focus { border-color: var(--rim-hi); }
 
 .drop-overlay {
   position: fixed; inset: 0; z-index: 90;
-  background: rgba(12, 14, 19, 0.84); backdrop-filter: blur(12px);
-  display: grid; place-items: center; pointer-events: none;
+  background: rgba(12, 14, 19, 0.84);  display: grid; place-items: center; pointer-events: none;
 }
 .drop-box {
   padding: 30px 42px; border-radius: 20px; text-align: center;
@@ -991,8 +984,7 @@ textarea:focus { border-color: var(--rim-hi); }
 
 .lightbox {
   position: fixed; inset: 0; z-index: 95;
-  background: rgba(8, 10, 14, 0.90); backdrop-filter: blur(14px);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 20px;
+  background: rgba(8, 10, 14, 0.90);  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 20px;
 }
 .lightbox img { max-width: 86vw; max-height: 75vh; border-radius: 14px; border: 1px solid var(--rim-hi); }
 .lightbox-bar { display: flex; align-items: center; gap: 8px; }
@@ -1000,7 +992,6 @@ textarea:focus { border-color: var(--rim-hi); }
 .toast {
   position: fixed; bottom: 16px; right: 18px; z-index: 100;
   padding: 8px 14px; border-radius: 999px;
-  background: rgba(26, 30, 38, 0.94); backdrop-filter: blur(16px);
-  border: 1px solid var(--rim-hi); color: var(--t1); font-size: 12px; font-weight: 500;
+  background: rgba(26, 30, 38, 0.94);  border: 1px solid var(--rim-hi); color: var(--t1); font-size: 12px; font-weight: 500;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.50);
 }
